@@ -465,8 +465,8 @@ func (d *Device) TransitionKind() string {
 }
 
 // inkNames8 names an 8-ink InkJoy palette (paletteInkJoy28Display's order):
-// the shared 6, then goldenrod and orange.
-var inkNames8 = append(append([]string(nil), colorNames...), "goldenrod", "orange")
+// the shared 6, then pale goldenrod and orange.
+var inkNames8 = append(append([]string(nil), colorNames...), "pale goldenrod", "orange")
 
 // InkNames lists this device's panel inks in palette-index order; its length
 // is the size a ColorOverride must have. For InkJoy it follows the hardware

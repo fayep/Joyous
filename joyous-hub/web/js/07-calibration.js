@@ -11,9 +11,9 @@ function openCalibrationModal(kind){
   const sendBtn=document.getElementById('calibration-send-btn');
   if(kind==='inkjoy'){
     title.textContent='InkJoy calibration chart';
-    desc.textContent='Six P1 primary swatches (1600×1200). Vertical-sweep wipe on non-green inks; green pixels use lo=248. Photograph for P2 palette tuning.';
+    desc.textContent='One P1 primary bar per panel ink, sized for the selected frame. Photograph for P2 palette tuning.';
     sendBtn.disabled=!ijCurrentId;
-    img.src='/api/calibration/inkjoy?v=2';
+    img.src='/api/calibration/inkjoy?v=3'+(ijCurrentId?'&device='+encodeURIComponent(ijCurrentId):'');
   }else if(kind==='inkjoy-lo-ladder'){
     title.textContent='InkJoy lo ladder chart';
     desc.textContent='Two plays from the browser: (1) full-screen black at lo=248, wait for refresh + 90s settle, then (2) 8×4 lo ladder boxes. Color-tab wipe is ignored.';
