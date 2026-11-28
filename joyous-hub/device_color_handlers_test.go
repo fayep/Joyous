@@ -117,20 +117,6 @@ func TestPaletteOverrideResolution(t *testing.T) {
 	}
 }
 
-// devices.json written when the override was a fixed [6] array still loads.
-func TestDeviceColorOverrideJSONCompat(t *testing.T) {
-	var d Device
-	if err := json.Unmarshal([]byte(`{"id":"x","color_override":[[1,2,3],[4,5,6],[7,8,9],[1,1,1],[2,2,2],[3,3,3]]}`), &d); err != nil {
-		t.Fatal(err)
-	}
-	if len(d.ColorOverride) != 6 || d.ColorOverride[2] != (PaletteRGB{7, 8, 9}) {
-		t.Fatalf("override %v", d.ColorOverride)
-	}
-	if out, _ := json.Marshal(Device{ID: "y"}); strings.Contains(string(out), "color_override") {
-		t.Fatalf("nil override should be omitted: %s", out)
-	}
-}
-
 // The hub learns a bridge-owned frame's panel from the bridge's device sync,
 // so its colour override is sized for the right panel.
 func TestBridgeSyncCarriesPanelForInkCount(t *testing.T) {

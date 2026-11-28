@@ -74,7 +74,11 @@ func main() {
 
 	log.Printf("inkjoy-bridge version %s", linkmeta.Version)
 
-	devices := NewDeviceRegistry(*dataDir)
+	registryDir := bridgeRegistryDir(*dataDir, *hubDataDir, "inkjoy")
+	if err := os.MkdirAll(registryDir, 0755); err != nil {
+		log.Fatalf("device registry dir: %v", err)
+	}
+	devices := NewDeviceRegistry(registryDir)
 	if err := devices.Load(); err != nil {
 		log.Printf("warn: load devices: %v", err)
 	}
