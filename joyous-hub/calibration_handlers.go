@@ -34,12 +34,23 @@ func (h *Hub) handleCalibrationPNG(w http.ResponseWriter, r *http.Request, kind 
 		return
 	}
 	data, contentType, err := calibrationPNG(kind)
+	// ?device=<id> previews the primaries chart that device would be sent.
+	if id := r.URL.Query().Get("device"); kind == "inkjoy" && id != "" && h.devices != nil {
+		if dev, ok := h.devices.Get(id); ok {
+			_, data, err = inkjoyCalibrationChart(dev)
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if r.URL.Query().Has("device") {
+		// Follows the device's ink count and orientation, which can change.
+		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.Write(data)
 }
 
@@ -55,13 +66,18 @@ func (h *Hub) handleInkJoyCalibrationSend(w http.ResponseWriter, r *http.Request
 		http.Error(w, "device_id required", http.StatusBadRequest)
 		return
 	}
-	calID, err := h.images.ensureInkJoyCalibrationID()
+	dev, ok := h.devices.Get(body.DeviceID)
+	if !ok {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	calID, err := h.images.ensureInkJoyCalibrationChartID(dev)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	log.Printf("inkjoy calibration: sending primaries chart (green swatch uses lo=248)")
+	log.Printf("inkjoy calibration: sending %d-ink primaries chart to %s", len(dev.InkNames()), dev.ID)
 
 	sendID, err := h.SendImageToDeviceSession(body.DeviceID, calID, "", requestSessionID(r))
 	if err != nil {
@@ -153,7 +169,8 @@ func (h *Hub) handleSamsungCalibration(w http.ResponseWriter, r *http.Request, f
 		http.Error(w, "frame not registered on hub", http.StatusNotFound)
 		return
 	}
-	pngData, err := samsungCalibrationPNG()
+	profile := h.samsungDisplayProfile(dev, frameID)
+	pngData, err := samsungCalibrationPNG(profile.Width, profile.Height)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

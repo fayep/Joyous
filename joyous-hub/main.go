@@ -81,6 +81,11 @@ func main() {
 	}
 
 	devices := NewDeviceRegistry(*dataDir)
+	// The hub alone owns the colour overrides. Refuse to start on an unreadable
+	// overrides file rather than run without them and overwrite it on the next save.
+	if err := devices.OwnColorOverrides(); err != nil {
+		log.Fatalf("colour overrides: %v", err)
+	}
 	if err := devices.Load(); err != nil {
 		log.Printf("warn: load devices: %v", err)
 	}

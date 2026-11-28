@@ -21,8 +21,9 @@ func TestBridgeSyncKeepsHubOwnedFields(t *testing.T) {
 
 	reg.SyncBridgeDevices(protocol.KindInkJoy, snap)
 	d, _ := reg.Get("D0CF13EF4080")
-	if len(d.ColorOverride) != 6 || d.ColorOverride[2] != (PaletteRGB{7, 8, 9}) || d.LastImageID != "img1" || d.LastOverlayHash != "tok" {
-		t.Fatalf("after sync: override %v, last image %q/%q", d.ColorOverride, d.LastImageID, d.LastOverlayHash)
+	o := reg.ColorOverride("D0CF13EF4080")
+	if len(o) != 6 || o[2] != (PaletteRGB{7, 8, 9}) || d.LastImageID != "img1" || d.LastOverlayHash != "tok" {
+		t.Fatalf("after sync: override %v, last image %q/%q", o, d.LastImageID, d.LastOverlayHash)
 	}
 	if d.Transition != WipeRandom {
 		t.Fatalf("after sync: transition %q", d.Transition)

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestCalibrationPNGEmbedded(t *testing.T) {
+func TestCalibrationPNGs(t *testing.T) {
 	if _, err := inkjoyCalibrationPNG(); err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestCalibrationPNGEmbedded(t *testing.T) {
 	if _, err := inkjoyGreenPNG(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := samsungCalibrationPNG(); err != nil {
+	if _, err := samsungCalibrationPNG(samsungW, samsungH); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -174,11 +174,12 @@ func TestCalibrationPNGHandler(t *testing.T) {
 
 func TestEnsureInkJoyCalibrationID(t *testing.T) {
 	store := NewImageStore(t.TempDir())
-	id1, err := store.ensureInkJoyCalibrationID()
+	dev := &Device{ID: "AABBCCDDEE10", Type: DeviceTypeInkJoy}
+	id1, err := store.ensureInkJoyCalibrationChartID(dev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id2, err := store.ensureInkJoyCalibrationID()
+	id2, err := store.ensureInkJoyCalibrationChartID(dev)
 	if err != nil {
 		t.Fatal(err)
 	}

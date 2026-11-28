@@ -165,9 +165,16 @@ func (s *ImageStore) inkjoy28Render(id string, portrait bool, colorOverride []Pa
 		return ij28Render{}, err
 	}
 	img = inkjoy28PanelImage(img, meta, portrait)
-	// Dither against the 8-ink 28.5" palette (not pipe.InkJoyDisplay, the 10"'s
-	// 6-ink set); goldenrod/orange (6,7) widen the dither gamut.
-	indices := StuckiTwoPalette(img, inkjoy28Palette(colorOverride), pipe, false, stuckiOptionsInkJoy(pipe))
+	var indices [][]byte
+	if meta.FlatRGB {
+		// Calibration chart: each pixel goes to its nearest P1 ink, undithered,
+		// so every bar lands on exactly one ink.
+		indices = snapToPaletteIndices(img, paletteInkJoy8Send[:])
+	} else {
+		// Dither against the 8-ink 28.5" palette (not pipe.InkJoyDisplay, the 10"'s
+		// 6-ink set); goldenrod/orange (6,7) widen the dither gamut.
+		indices = StuckiTwoPalette(img, inkjoy28Palette(colorOverride), pipe, false, stuckiOptionsInkJoy(pipe))
+	}
 	if len(indices) != ij28H || len(indices[0]) != ij28W {
 		return ij28Render{}, fmt.Errorf("inkjoy28: dither grid %dx%d, want %dx%d",
 			len(indices[0]), len(indices), ij28W, ij28H)
