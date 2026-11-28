@@ -41,31 +41,36 @@ func inkjoyChartSendPalette(n int) ([][3]float64, bool) {
 	return nil, false
 }
 
-// inkjoyCalibrationChart picks the primaries chart for dev, with one bar per
-// ink in its palette (dev.InkNames). A 6-ink panel keeps the established
-// 1600x1200 chart (the 10" calibration pipeline and wipes are tuned to it).
-// Any other ink count gets a chart drawn at the panel's native size, in the
-// orientation the frame hangs, so it reaches the glass unscaled and uncropped.
-// The name carries "color-primaries", which marks the stored image FlatRGB.
+// inkjoyCalibrationChart draws the primaries chart for dev: one swatch per
+// ink in its palette (dev.InkNames), as a 3x2 grid for 6 inks or 4x2 for 8,
+// at the panel's size in the orientation the frame hangs, so it reaches the
+// glass unscaled and uncropped. The name carries "color-primaries", which
+// marks the stored image FlatRGB.
 func inkjoyCalibrationChart(dev *Device) (name string, data []byte, err error) {
 	names := dev.InkNames()
-	if len(names) == len(colorNames) {
-		data, err = inkjoyCalibrationPNG()
-		return inkjoyCalibrationName, data, err
-	}
 	pal, ok := inkjoyChartSendPalette(len(names))
 	if !ok {
 		return "", nil, fmt.Errorf("no calibration chart for a %d-ink panel", len(names))
 	}
 	w, h := inkjoyChartSize(dev)
+	data, err = primariesChartPNG("InkJoy", names, pal, w, h)
+	return fmt.Sprintf("color-primaries-%dink-%dx%d.png", len(names), w, h), data, err
+}
+
+// primariesChartPNG encodes primariesChartImage as a PNG.
+func primariesChartPNG(title string, names []string, pal [][3]float64, w, h int) ([]byte, error) {
 	var buf bytes.Buffer
-	err = png.Encode(&buf, inkjoyPrimariesChartImage(names, pal, w, h))
-	return fmt.Sprintf("color-primaries-%dink-%dx%d.png", len(names), w, h), buf.Bytes(), err
+	if err := png.Encode(&buf, primariesChartImage(title, names, pal, w, h)); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // inkjoyChartSize is the panel's native size in the frame's hanging
 // orientation. The 28.5" encoder takes portrait as 2160x3060 and rotates a
-// landscape (3060x2160) image onto the panel itself.
+// landscape (3060x2160) image onto the panel itself. The 10" path rotates a
+// portrait image onto its 1600x1200 wire shape without cropping, so a
+// portrait-hung 10" needs a 1200x1600 chart.
 func inkjoyChartSize(dev *Device) (w, h int) {
 	if dev.TransitionKind() == TransitionKindInkJoy28 {
 		if dev.Portrait {
@@ -73,24 +78,27 @@ func inkjoyChartSize(dev *Device) (w, h int) {
 		}
 		return ij28H, ij28W
 	}
+	if dev.Portrait {
+		return frameH, frameW
+	}
 	return frameW, frameH
 }
 
-// inkjoyPrimariesChartImage draws the primaries chart: a title bar, then a
+// primariesChartImage draws a primaries calibration chart (InkJoy or Samsung): a title bar, then a
 // two-deep grid of swatches, one per ink (4x2 for 8 inks, 3x2 for 6), with
 // the long run of the grid along the image's long side so every swatch stays
 // broad. Each swatch carries its name and P1 hex on a dark tab in its top-left
 // corner. Every pixel is either an exact palette colour or the near-black/
 // near-white label chrome (the bitmap font has no antialiasing), so a flat
 // per-pixel snap puts each swatch on exactly one ink.
-func inkjoyPrimariesChartImage(names []string, pal [][3]float64, w, h int) *image.RGBA {
+func primariesChartImage(title string, names []string, pal [][3]float64, w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{0x22, 0x22, 0x22, 255}), image.Point{}, draw.Src)
 
 	scale := max(1, min(w, h)/400) // 7x13 glyphs → 5x on the 28.5", 3x on the 10"
 	titleH := 13*scale + 2*scale*4
 	draw.Draw(img, image.Rect(0, 0, w, titleH), image.NewUniform(color.RGBA{0x0e, 0x0e, 0x0e, 255}), image.Point{}, draw.Src)
-	drawChartText(img, 4*scale, 4*scale, scale, fmt.Sprintf("InkJoy P1 primaries (%d inks), flat RGB for P2 photo", len(names)))
+	drawChartText(img, 4*scale, 4*scale, scale, fmt.Sprintf("%s P1 primaries (%d inks), flat RGB for P2 photo", title, len(names)))
 
 	long := (len(names) + 1) / 2
 	cols, rows := long, 2

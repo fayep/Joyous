@@ -10,27 +10,21 @@ import (
 	"joyous-hub/inkjoybridge"
 )
 
-// One bar per palette ink, at the panel's native size in its hanging
-// orientation; a 6-ink panel keeps the established 10" chart.
+// One swatch per palette ink, at the panel's size in its hanging orientation.
 func TestInkJoyCalibrationChartFollowsPalette(t *testing.T) {
 	ten := &Device{ID: "AABBCCDDEE10", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy10}
+	tenPortrait := *ten
+	tenPortrait.Portrait = true
 	big := &Device{ID: "AABBCCDDEE28", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy28, Panel: "28.5"}
 	bigPortrait := *big
 	bigPortrait.Portrait = true
-
-	name, data, err := inkjoyCalibrationChart(ten)
-	if err != nil || name != inkjoyCalibrationName {
-		t.Fatalf("10\": name=%q err=%v, want the embedded chart", name, err)
-	}
-	embedded, _ := inkjoyCalibrationPNG()
-	if !bytes.Equal(data, embedded) {
-		t.Fatal("10\": chart should be the embedded 6-ink chart")
-	}
 
 	for _, tc := range []struct {
 		dev  *Device
 		w, h int
 	}{
+		{ten, frameW, frameH},
+		{&tenPortrait, frameH, frameW},
 		{big, ij28H, ij28W},
 		{&bigPortrait, ij28W, ij28H},
 	} {
@@ -114,6 +108,65 @@ func TestInkJoy28FlatChartSnapsToEveryInk(t *testing.T) {
 	for i, c := range counts {
 		if c < ij28W*ij28H/16 {
 			t.Fatalf("ink %d (%s) covers %d px on the panel, want a whole bar", i, inkNames8[i], c)
+		}
+	}
+}
+
+// The 10" encodes the generated 3x2 chart with every ink's swatch intact, in
+// both hanging orientations.
+func TestInkJoy10GridChartSnapsToEveryInk(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		store := NewImageStore(t.TempDir())
+		dev := &Device{ID: "AABBCCDDEE10", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy10, Portrait: portrait}
+		id, err := store.ensureInkJoyCalibrationChartID(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin, err := store.ServeBinOrientationForDevice(id, portrait, nil, dev.ID, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hi, _ := FromBin(bin, frameW, frameH)
+		counts := map[byte]int{}
+		for _, row := range hi {
+			for _, v := range row {
+				counts[v]++
+			}
+		}
+		for i, code := range hiBytes {
+			if counts[code] < frameW*frameH/12 {
+				t.Fatalf("portrait=%t: ink %d (%s) covers %d px, want a whole swatch", portrait, i, colorNames[i], counts[code])
+			}
+		}
+	}
+}
+
+// The Samsung chart is a 3x2 grid at the frame's profile size, landscape or
+// portrait, with every ink's swatch in its exact P1 colour.
+func TestSamsungCalibrationChartIsGrid(t *testing.T) {
+	for _, sz := range [][2]int{{samsungW, samsungH}, {samsungH, samsungW}} {
+		data, err := samsungCalibrationPNG(sz[0], sz[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != sz[0] || b.Dy() != sz[1] {
+			t.Fatalf("chart %v, want %dx%d", b, sz[0], sz[1])
+		}
+		idx := snapToPaletteIndices(img, PaletteSamsungSend[:])
+		counts := make([]int, len(PaletteSamsungSend))
+		for _, row := range idx {
+			for _, v := range row {
+				counts[v]++
+			}
+		}
+		for i, c := range counts {
+			if c < sz[0]*sz[1]/12 {
+				t.Fatalf("%dx%d: ink %d (%s) covers %d px, want a whole swatch", sz[0], sz[1], i, colorNames[i], c)
+			}
 		}
 	}
 }

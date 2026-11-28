@@ -21,9 +21,9 @@ function openCalibrationModal(kind){
     img.src='/api/calibration/inkjoy-lo-ladder?v=1';
   }else{
     title.textContent='Samsung calibration chart';
-    desc.textContent='Six P1 primary swatches (2560×1440). Send flat to the selected frame, then photograph for P2 palette tuning.';
+    desc.textContent='A 3×2 grid of the six P1 primaries, sized for the selected frame. Send flat, then photograph for P2 palette tuning.';
     sendBtn.disabled=!samsungCurrentId;
-    img.src='/api/calibration/'+kind+'?v=1';
+    img.src='/api/calibration/'+kind+'?v=2';
   }
   if(st) st.textContent='';
   modal.style.display='flex';

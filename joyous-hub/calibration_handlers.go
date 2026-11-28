@@ -169,7 +169,8 @@ func (h *Hub) handleSamsungCalibration(w http.ResponseWriter, r *http.Request, f
 		http.Error(w, "frame not registered on hub", http.StatusNotFound)
 		return
 	}
-	pngData, err := samsungCalibrationPNG()
+	profile := h.samsungDisplayProfile(dev, frameID)
+	pngData, err := samsungCalibrationPNG(profile.Width, profile.Height)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
