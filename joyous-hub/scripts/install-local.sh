@@ -16,6 +16,7 @@ JOYOUS_VERSION="${JOYOUS_VERSION:-0.9.0}"
 WITH_INKJOY="${WITH_INKJOY:-0}"
 WITH_SAMSUNG="${WITH_SAMSUNG:-0}"
 WITH_NIXPLAY="${WITH_NIXPLAY:-0}"
+WITH_REMARKABLE="${WITH_REMARKABLE:-0}"
 INKJOY_MQTT_PORT="${INKJOY_MQTT_PORT:-11883}"
 NIXPLAY_ACCOUNT="${NIXPLAY_ACCOUNT:-}"
 NIXPLAY_KEYCHAIN_SERVICE="${NIXPLAY_KEYCHAIN_SERVICE:-joyous-hub-nixplay}"
@@ -35,6 +36,7 @@ CONFIG_FILE="$CONFIG_DIR/config.yaml"
 INKJOY_CONFIG_FILE="$CONFIG_DIR/inkjoy-config.yaml"
 SAMSUNG_CONFIG_FILE="$CONFIG_DIR/samsung-config.yaml"
 NIXPLAY_CONFIG_FILE="$CONFIG_DIR/nixplay-config.yaml"
+REMARKABLE_CONFIG_FILE="$CONFIG_DIR/remarkable-config.yaml"
 STAGING_BIN="$INSTALL_ROOT/bin/joyous-hub"
 ENTITLEMENTS="${ENTITLEMENTS:-$INSTALL_ROOT/entitlements.plist}"
 INKJOY_ENTITLEMENTS="${INKJOY_ENTITLEMENTS:-$INSTALL_ROOT/entitlements-inkjoy.plist}"
@@ -508,6 +510,96 @@ EOF
 	echo "    Restart: launchctl kickstart -k ${target}"
 }
 
+install_remarkable_bridge() {
+	local label="com.joyous.remarkable-bridge"
+	local app_bundle="RemarkableBridge.app"
+	local executable="remarkable-bridge"
+	local staging_bin="$INSTALL_ROOT/bin/remarkable-bridge"
+	local log_dir="$HOME/Library/Logs/joyous-remarkable-bridge"
+	local plist="$HOME/Library/LaunchAgents/${label}.plist"
+	local data_dir="$INSTALL_ROOT/data-remarkable"
+	local app="$INSTALL_ROOT/${app_bundle}"
+	local bin="$app/Contents/MacOS/${executable}"
+	local target="${DOMAIN}/${label}"
+
+	if [[ ! -x "$staging_bin" ]]; then
+		echo "missing executable: $staging_bin (re-run install.sh --with-remarkable)" >&2
+		exit 1
+	fi
+
+	mkdir -p "$log_dir" "$data_dir"
+	stop_bridge_service "$label" "$executable"
+
+	mkdir -p "$CONFIG_DIR"
+	if [[ ! -f "$REMARKABLE_CONFIG_FILE" ]]; then
+		echo "==> creating default remarkable config at $REMARKABLE_CONFIG_FILE"
+		cat >"$REMARKABLE_CONFIG_FILE" <<EOF
+hub_mqtt: "tcp://127.0.0.1:${MQTT_PORT#:}"
+hub_http: "${HUB_HTTP}"
+data_dir: "${data_dir}"
+ssh_user: "root"
+ssh_identity: ""
+screens_dir: "/home/root/.rm-print/screens"
+log_dir: ""
+EOF
+	else
+		echo "==> using existing remarkable config $REMARKABLE_CONFIG_FILE"
+	fi
+
+	write_bridge_app "$app_bundle" "$executable" "reMarkable Bridge" "$label" \
+		"reMarkable Bridge copies photos to reMarkable tablets on your network over SSH." \
+		"$staging_bin"
+
+	cat >"$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${label}</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>${label}</string>
+	</array>
+	<key>ProgramArguments</key>
+	<array>
+		<string>${bin}</string>
+		<string>-config</string>
+		<string>${REMARKABLE_CONFIG_FILE}</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>${INSTALL_ROOT}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>${log_dir}/stdout.log</string>
+	<key>StandardErrorPath</key>
+	<string>${log_dir}/stderr.log</string>
+</dict>
+</plist>
+EOF
+
+	if [[ "${SKIP_LAUNCHD:-0}" == "1" ]]; then
+		echo "==> ${app_bundle} ready (SKIP_LAUNCHD=1)"
+		return 0
+	fi
+
+	load_bridge_service "$label" "$plist" "$bin" "$app"
+	echo "==> remarkable-bridge is up. It copies over SSH as $(id -un) on $(hostname -s),"
+	echo "    so this user's SSH key must be in each tablet's /home/root/.ssh/authorized_keys."
+	echo "    Add tablets on the hub's reMarkable tab."
+	echo "    Restart: launchctl kickstart -k ${target}"
+}
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
 	echo "install-local.sh is macOS-only" >&2
 	exit 1
@@ -739,4 +831,8 @@ fi
 if [[ "$WITH_NIXPLAY" == "1" ]]; then
 	echo ""
 	install_nixplay_bridge
+fi
+if [[ "$WITH_REMARKABLE" == "1" ]]; then
+	echo ""
+	install_remarkable_bridge
 fi

@@ -13,6 +13,7 @@ The first public release: downloadable builds for macOS, Linux and Windows, unde
 - **Releases** — native builds of the hub and bridges for macOS (Apple silicon), Linux (amd64, arm64) and Windows (amd64), each with HEIC support, plus a multi-arch Docker image (`ghcr.io/fayep/joyous-hub`). See `docs/frame-setup.md` for connecting frames.
 - **Vendor bridges** — the hub runs alongside `inkjoy-bridge`, `samsung-bridge` and `nixplay-bridge`, so you only run the ones for the frames you have.
 - **Nixplay** — upload to Nixplay galleries. The password lives in the system credential store (`nixplay-bridge -set-password`).
+- **reMarkable Paper Pro** — `remarkable-bridge` puts photos on the tablet's power-off screen over SSH (with rm-print on the tablet), dithered to its 8 measured inks.
 - **InkJoy 28.5"** (8 inks, IJI3) and **custom-firmware boards** (Seeed XIAO EE02, GooDisplay ESP32-133C02) alongside the InkJoy 10".
 - **Album** — SQLite catalog, tags and smart albums, per-aspect crops, captions, scheduled sends, live updates.
 - **Overlays** — weather and photo-name overlays drawn onto sent photos.

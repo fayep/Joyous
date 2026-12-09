@@ -17,11 +17,13 @@ const (
 	KindInkJoy  = "inkjoy"
 	KindSamsung = "samsung"
 	KindNixplay = "nixplay"
+	// KindRemarkable is the reMarkable Paper Pro bridge (remarkable-bridge).
+	KindRemarkable = "remarkable"
 )
 
 // BridgeKinds lists path prefixes owned by vendor bridges (hub proxies /{kind}/…).
 func BridgeKinds() []string {
-	return []string{KindInkJoy, KindSamsung, KindNixplay}
+	return []string{KindInkJoy, KindSamsung, KindNixplay, KindRemarkable}
 }
 
 // IsBridgeKind reports whether id is a known bridge path prefix.
@@ -207,7 +209,7 @@ type SendImageBody struct {
 	// (bridgeDeliverInkJoyImage decides it via inkjoybridge.LocalOnlyHardware
 	// + InkJoyNativeDimsProtocolT; bridgeEncodeInkJoy reads it) -- never set
 	// or branched on by hub-compiled code, same convention as OverlayWire.
-	NativeDims bool   `json:"native_dims,omitempty"`
+	NativeDims bool `json:"native_dims,omitempty"`
 	// InkJoy28, when true, tells the bridge to encode this send as an IJI3
 	// RAW8|LZ4 blob for the 28.5"/H:3 panel (2160x3060 single-plane 8bpp,
 	// panel-native scan transform) instead of the 10" hi/lo .bin. Computed and

@@ -59,6 +59,21 @@ type NixplayBridgeConfig struct {
 	LogDir          string `yaml:"log_dir"`
 }
 
+// RemarkableBridgeConfig holds remarkable-bridge settings from
+// remarkable-config.yaml. The tablets themselves are added on the bridge's
+// page in the web UI and kept in data_dir; SSH uses the running user's key or
+// agent (ssh_identity optionally names a key file), never a password.
+type RemarkableBridgeConfig struct {
+	HubMQTT     string `yaml:"hub_mqtt"`
+	BridgeID    string `yaml:"bridge_id"`
+	HubHTTP     string `yaml:"hub_http"`
+	DataDir     string `yaml:"data_dir"`
+	SSHUser     string `yaml:"ssh_user"`
+	SSHIdentity string `yaml:"ssh_identity"`
+	ScreensDir  string `yaml:"screens_dir"`
+	LogDir      string `yaml:"log_dir"`
+}
+
 func defaultInkJoyBridgeConfig() InkJoyBridgeConfig {
 	return InkJoyBridgeConfig{
 		HubMQTT:         fmt.Sprintf("tcp://127.0.0.1:%d", DefaultJoyousHubMQTTPort),
@@ -89,6 +104,16 @@ func defaultNixplayBridgeConfig() NixplayBridgeConfig {
 	}
 }
 
+func defaultRemarkableBridgeConfig() RemarkableBridgeConfig {
+	return RemarkableBridgeConfig{
+		HubMQTT:    fmt.Sprintf("tcp://127.0.0.1:%d", DefaultJoyousHubMQTTPort),
+		HubHTTP:    fmt.Sprintf("http://127.0.0.1:%d", 18080),
+		DataDir:    "./data-remarkable",
+		SSHUser:    "root",
+		ScreensDir: "/home/root/.rm-print/screens",
+	}
+}
+
 // DefaultInkJoyConfigPath returns inkjoy-config.yaml next to config.yaml.
 func DefaultInkJoyConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -114,6 +139,15 @@ func DefaultNixplayConfigPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "Joyous", "nixplay-config.yaml"), nil
+}
+
+// DefaultRemarkableConfigPath returns remarkable-config.yaml next to config.yaml.
+func DefaultRemarkableConfigPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "Joyous", "remarkable-config.yaml"), nil
 }
 
 // LoadInkJoyBridgeConfig reads YAML from path. A missing file returns defaults and no error.
@@ -157,6 +191,25 @@ func LoadSamsungBridgeConfig(path string) (SamsungBridgeConfig, error) {
 // LoadNixplayBridgeConfig reads YAML from path. A missing file returns defaults and no error.
 func LoadNixplayBridgeConfig(path string) (NixplayBridgeConfig, error) {
 	cfg := defaultNixplayBridgeConfig()
+	if strings.TrimSpace(path) == "" {
+		return cfg, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return cfg, fmt.Errorf("read config %s: %w", path, err)
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// LoadRemarkableBridgeConfig reads YAML from path. A missing file returns defaults and no error.
+func LoadRemarkableBridgeConfig(path string) (RemarkableBridgeConfig, error) {
+	cfg := defaultRemarkableBridgeConfig()
 	if strings.TrimSpace(path) == "" {
 		return cfg, nil
 	}

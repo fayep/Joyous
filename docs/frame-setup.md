@@ -46,6 +46,30 @@ Seeing the frame as **Asleep** is normal: Joyous only wakes it to send. If a rem
    It's saved in the system credential store: the macOS Keychain, the Secret Service on Linux (GNOME Keyring or KWallet), or Windows Credential Manager.
 3. Start the bridge. Your galleries appear under **Devices**, where you can send photos to them.
 
+## reMarkable Paper Pro
+
+`remarkable-bridge` puts photos on a reMarkable Paper Pro's power-off screen: the image the tablet keeps showing while it is switched off. It renders each photo for the tablet's colour panel and copies it over SSH. The tablet must run rm-print (a separate tool that runs on the tablet), which shows any PNG in `/home/root/.rm-print/screens/` in place of the stock image.
+
+1. Install rm-print on the tablet, and turn on SSH access in the tablet's settings.
+2. Give the machine running `remarkable-bridge` key-based SSH access as `root`. As the user the bridge runs as, add that user's public key to the tablet's `/home/root/.ssh/authorized_keys`, then check it works without a password:
+   ```
+   ssh root@remarkable.lan true
+   ```
+   The bridge uses that user's keys and SSH agent (or the key in `ssh_identity` in `remarkable-config.yaml`) and never asks for a password. It trusts a tablet's host key on first contact and refuses it if it changes later.
+3. Start the bridge. On macOS, approve the **Local Network** prompt for reMarkable Bridge the first time.
+4. In the web UI, open the **reMarkable** tab, enter the tablet's host name (`remarkable.lan` if left blank) and click **Add tablet**. **Check SSH** tries the login the sends use.
+
+The tablet then appears under **Devices**, where **Send image** and **Scheduled sends** work as for any frame.
+
+**Crops.** The panel is portrait, 1620×2160 (3:4).
+- A photo with a **3:4** crop is shown with it.
+- A photo with only a **4:3** crop is shown landscape: turned 90° anticlockwise onto the panel, so its top is at the tablet's left edge.
+- With neither, the photo is centre-cropped, portrait or landscape by its own shape.
+
+**When sends land.** The tablet is only reachable while it is awake on Wi-Fi. A send to a sleeping or switched-off tablet fails; send while it is awake, then switch it off to see the photo. The Devices card shows **online** while the tablet answers on SSH.
+
+**Colours.** The panel is dim and muted next to the other frames. Joyous dithers against its 8 measured inks (black, white, yellow, red, blue, green, cyan, magenta) and writes only the 8 pure colours the tablet shows undithered. To use your own measurements, enter them under **Color calibration**; rm-print's `calibration/` folder has a chart to measure them from.
+
 ## Colour calibration
 
 Joyous dithers each photo against the frame's actual inks. Each panel model starts with a measured standard palette, but individual panels vary. To calibrate one:

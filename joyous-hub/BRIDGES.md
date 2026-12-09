@@ -20,6 +20,7 @@ Nixplay's own backend syncs uploaded photos out to frames). See
 | `inkjoy-bridge` | `make build-inkjoy-bridge` | InkJoy frame MQTT + cloud upstream + encode |
 | `samsung-bridge` | `make build-samsung-bridge` | Samsung SSDP/MDC + encode + push (target) |
 | `nixplay-bridge` | `make build-nixplay-bridge` | Nixplay mobile API sign-in + gallery list + S3 upload |
+| `remarkable-bridge` | `make build-remarkable-bridge` | reMarkable Paper Pro: render + SSH copy to the power-off screen |
 
 Build all: `make build-all`
 
@@ -397,6 +398,28 @@ playlist over its own protocol (see `Nixplay/docs/socketio_protocol.md`).
   confirmed against live traffic — validate with a real test upload before
   relying on it.
 
+## reMarkable bridge
+
+Pushes to a reMarkable Paper Pro over SSH; there is no frame pull. The tablet
+runs rm-print, which bind-mounts any PNG in `/home/root/.rm-print/screens/`
+over the stock image of the same name in `/usr/share/remarkable/` (a complete
+1620×2160 PNG only; other files, such as `*.part`, are ignored).
+
+- Tablets are added on the bridge page (`/remarkable/`, `config.ui`) and kept in
+  `{data_dir}/tablets.json`. Device ID `remarkable-<hex>`; `ip` is the host name.
+- `send.image`: fetch the original, crop (3:4, else 4:3 rotated 90° CCW,
+  else centre crop by shape), overlay, `standardColorPipeline` +
+  `StuckiTwoPalette` against `paletteRemarkableDisplay` (8 measured inks, P2),
+  write `paletteRemarkableSend` (the 8 RGB-cube corners, P1) as a PNG.
+  `remarkable.go` has no build tag so the hub's tests cover it.
+- Delivery: `scp` to `screens/poweroff.png.part`, then `ssh … mv -f` to
+  `poweroff.png`, so the tablet only ever sees a complete file. `BatchMode=yes`
+  (key or agent only, never a password), `StrictHostKeyChecking=accept-new`.
+- `send.complete`: `phase=downloading` before the copy, then success or the
+  ssh/scp error as `detail`.
+- Online badge: a TCP probe of port 22 every minute; an asleep tablet has
+  Wi-Fi off.
+
 ## Configuration files
 
 | File | Process | Purpose |
@@ -405,6 +428,7 @@ playlist over its own protocol (see `Nixplay/docs/socketio_protocol.md`).
 | `inkjoy-config.yaml` | inkjoy-bridge | Frame MQTT, cloud upstream, `hub_data_dir` |
 | `samsung-config.yaml` | samsung-bridge | `hub_mqtt`, `hub_http`, `hub_data_dir`, `discover_subnets` |
 | `nixplay-config.yaml` | nixplay-bridge | `hub_mqtt`, `hub_http`, `keychain_service`, `keychain_account` |
+| `remarkable-config.yaml` | remarkable-bridge | `hub_mqtt`, `hub_http`, `data_dir`, `ssh_user`, `ssh_identity`, `screens_dir` |
 
 CLI flags override YAML values.
 
@@ -439,6 +463,7 @@ changes.
 | `inkjoybridge` | inkjoy-bridge | InkJoy + bridgehub + encode |
 | `samsungbridge` | samsung-bridge | Samsung + bridgehub (partial) |
 | `nixplaybridge` | nixplay-bridge | Nixplay mobile API client + bridgehub |
+| `remarkablebridge` | remarkable-bridge | reMarkable encode + SSH delivery + bridgehub |
 
 Hub `config.yaml` no longer starts an InkJoy frame broker or cloud upstream.
 InkJoy settings live in `inkjoy-config.yaml`. Samsung-specific scheduler and MDC

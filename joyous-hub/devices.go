@@ -21,6 +21,9 @@ const (
 	DeviceTypeInkJoy  DeviceType = "inkjoy"
 	DeviceTypeSamsung DeviceType = "samsung"
 	DeviceTypeNixplay DeviceType = "nixplay"
+	// DeviceTypeRemarkable is a reMarkable Paper Pro tablet: its power-off
+	// screen, replaced over SSH (see remarkable.go, main_remarkable_bridge.go).
+	DeviceTypeRemarkable DeviceType = "remarkable"
 )
 
 // SamsungRecentWindow is retained for diagnostics / future "last contact age" UI.
@@ -479,6 +482,9 @@ var inkNames8 = append(append([]string(nil), colorNames...), "pale goldenrod", "
 // is the size a ColorOverride must have. For InkJoy it follows the hardware
 // model and firmware (inkjoybridge.PanelInkCount).
 func (d *Device) InkNames() []string {
+	if d.Type == DeviceTypeRemarkable {
+		return remarkableInkNames
+	}
 	if d.Type == DeviceTypeInkJoy && inkjoybridge.PanelInkCount(d.HardwareModel, d.Firmware) == len(inkNames8) {
 		return inkNames8
 	}

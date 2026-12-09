@@ -1,0 +1,29 @@
+# reMarkable bridge configuration
+#
+# macOS:   ~/Library/Application Support/Joyous/remarkable-config.yaml
+# Linux:   ~/.config/Joyous/remarkable-config.yaml
+# Windows: %AppData%\Joyous\remarkable-config.yaml
+#
+# Tablets are added on the hub's reMarkable tab, not here; the list is kept in
+# data_dir/tablets.json.
+
+# Joyous hub broker (bridge registers here)
+hub_mqtt: "tcp://127.0.0.1:1883"
+
+# Joyous hub HTTP (album originals for send.image)
+hub_http: "http://127.0.0.1:18080"
+
+# Bridge-local data: the tablet list
+data_dir: "./data-remarkable"
+
+# SSH login on the tablets. The bridge runs ssh/scp as the user it runs as,
+# with that user's keys and agent; it never asks for or stores a password.
+# ssh_identity optionally names a key file to use instead (ssh -i).
+ssh_user: "root"
+ssh_identity: ""
+
+# rm-print's replacement-screens folder on the tablet
+screens_dir: "/home/root/.rm-print/screens"
+
+# Optional directory for bridge file logging (launchd uses its own paths)
+log_dir: ""

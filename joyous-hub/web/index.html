@@ -21,6 +21,7 @@
     <button id="nav-mqtt" style="display:none" onclick="showTab('mqtt',this)">MQTT</button>
     <button onclick="showTab('samsung',this)">Samsung</button>
     <button id="nav-nixplay" style="display:none" onclick="showTab('nixplay',this)">Nixplay</button>
+    <button id="nav-remarkable" style="display:none" onclick="showTab('remarkable',this)">reMarkable</button>
   </nav>
   <!-- AGPL-3.0 §13: point users at the source. A modified version must link to its own. -->
   <a class="source-link" href="https://github.com/fayep/Joyous" target="_blank" rel="noopener" title="Joyous is free software under the GNU AGPL v3">Source</a>
@@ -152,6 +153,9 @@
   </div>
   <div id="tab-nixplay" style="display:none">
     <iframe id="nixplay-bridge-frame" title="Nixplay configuration" style="width:100%;border:none;min-height:calc(100vh - 5rem);background:#f8f9fa"></iframe>
+  </div>
+  <div id="tab-remarkable" style="display:none">
+    <iframe id="remarkable-bridge-frame" title="reMarkable configuration" style="width:100%;border:none;min-height:calc(100vh - 5rem);background:#f8f9fa"></iframe>
   </div>
   <div id="tab-mqtt" style="display:none">
     <p style="color:#666;font-size:.9rem;margin-top:0">Joyous hub broker (<code>:1883</code>) — last 20 messages per direction. Newest at top.</p>

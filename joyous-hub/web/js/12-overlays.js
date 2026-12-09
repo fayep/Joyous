@@ -154,7 +154,7 @@ function overlaySendImageForDevice(d){
 
 function renderOverlaySendList(){
   const el=document.getElementById('ovl-send-list');
-  const frames=devices.filter(d=>d.type==='inkjoy'||d.type==='samsung');
+  const frames=devices.filter(d=>d.type==='inkjoy'||d.type==='samsung'||d.type==='remarkable');
   if(!frames.length){
     el.innerHTML='<p style="color:#888;font-size:.9rem">No frames registered yet.</p>';
     return;
