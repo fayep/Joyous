@@ -25,10 +25,11 @@ type weatherCacheEntry struct {
 }
 
 type cachedWeatherFetcher struct {
-	inner   weatherClient
-	dir     string
-	mu      sync.Mutex
-	entries map[string]weatherCacheEntry
+	inner    weatherClient
+	dir      string
+	mu       sync.Mutex
+	failures int // consecutive failed fetches, for the recovery log
+	entries  map[string]weatherCacheEntry
 }
 
 func newCachedWeatherFetcher(inner weatherClient, dataDir string) *cachedWeatherFetcher {
@@ -51,6 +52,17 @@ func weatherCacheKey(cfg OverlayConfig) string {
 }
 
 func (c *cachedWeatherFetcher) Fetch(ctx context.Context, cfg OverlayConfig) (WeatherSnapshot, error) {
+	snap, err := c.fetch(ctx, cfg)
+	if err != nil {
+		return snap, err
+	}
+	// The overlay's date is today's, whatever the age of the weather: a cached
+	// or stale reading must not put yesterday's date on a photo.
+	snap.DisplayDate = overlayToday(cfg, time.Now())
+	return snap, nil
+}
+
+func (c *cachedWeatherFetcher) fetch(ctx context.Context, cfg OverlayConfig) (WeatherSnapshot, error) {
 	key := weatherCacheKey(cfg)
 	now := time.Now()
 
@@ -63,12 +75,26 @@ func (c *cachedWeatherFetcher) Fetch(ctx context.Context, cfg OverlayConfig) (We
 	c.mu.Unlock()
 
 	snap, err := c.inner.Fetch(ctx, cfg)
+	if err != nil && ctx.Err() == nil {
+		// open-meteo now and then stalls a TLS handshake; a fresh connection
+		// usually goes straight through.
+		log.Printf("weather: open-meteo fetch failed (%v); retrying once", err)
+		snap, err = c.inner.Fetch(ctx, cfg)
+	}
 	if err == nil {
+		c.mu.Lock()
+		failed := c.failures
+		c.failures = 0
+		c.mu.Unlock()
+		if failed > 0 {
+			log.Printf("weather: open-meteo reachable again after %d failed fetch(es)", failed)
+		}
 		c.store(key, snap)
 		return snap, nil
 	}
 
 	c.mu.Lock()
+	c.failures++
 	ent, ok := c.entries[key]
 	c.mu.Unlock()
 	if ok && now.Sub(ent.FetchedAt) < weatherCacheStale {
@@ -77,6 +103,17 @@ func (c *cachedWeatherFetcher) Fetch(ctx context.Context, cfg OverlayConfig) (We
 		return ent.Snapshot, nil
 	}
 	return WeatherSnapshot{}, err
+}
+
+// overlayToday is now in the overlay's time zone, or the hub's when it has none
+// (or an unknown one).
+func overlayToday(cfg OverlayConfig, now time.Time) time.Time {
+	if tz := strings.TrimSpace(cfg.Timezone); tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return now.In(loc)
+		}
+	}
+	return now.Local()
 }
 
 func (c *cachedWeatherFetcher) store(key string, snap WeatherSnapshot) {
@@ -141,6 +178,6 @@ func (c *cachedWeatherFetcher) persist() {
 }
 
 func newWeatherClient(dataDir string) weatherClient {
-	inner := &weatherFetcher{client: &http.Client{Timeout: 12 * time.Second}}
+	inner := &weatherFetcher{client: &http.Client{Timeout: 9 * time.Second}}
 	return newCachedWeatherFetcher(inner, dataDir)
 }

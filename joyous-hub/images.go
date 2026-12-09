@@ -1090,17 +1090,8 @@ func (s *ImageStore) convertToBinOrientationForDevice(id string, portrait bool, 
 	if err != nil {
 		return nil, err
 	}
-	if isBlackUniform248Calibration(meta.Name) {
-		if portrait {
-			return nil, fmt.Errorf("black uniform calibration is landscape only")
-		}
-		return BuildBlackUniform248Bin(frameW, frameH), nil
-	}
-	if isLoLadderPrimariesCalibration(meta.Name) {
-		if portrait {
-			return nil, fmt.Errorf("lo-ladder calibration is landscape only")
-		}
-		return BuildLoLadderPrimariesBin(frameW, frameH), nil
+	if bin, ok, err := programmaticInkJoyCalibrationBin(meta.Name, portrait); ok {
+		return bin, err
 	}
 	// A stored .bin is already in device format — pass it through byte-exact
 	// (both hi ink code and lo sub-level). Decoding it to RGBA and re-encoding

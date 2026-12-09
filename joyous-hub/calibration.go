@@ -11,22 +11,18 @@ import (
 	"strings"
 )
 
-//go:embed calibration/inkjoy-primaries.png calibration/inkjoy-white.png calibration/inkjoy-green.png calibration/samsung-primaries.png
+//go:embed calibration/inkjoy-white.png calibration/inkjoy-green.png
 var calibrationFS embed.FS
 
 const (
-	inkjoyCalibrationFile  = "calibration/inkjoy-primaries.png"
-	inkjoyWhiteFile        = "calibration/inkjoy-white.png"
-	inkjoyGreenFile        = "calibration/inkjoy-green.png"
-	samsungCalibrationFile = "calibration/samsung-primaries.png"
-	inkjoyCalibrationName  = "color-primaries-1600x1200.png"
-	inkjoyWhiteName        = "color-primaries-white-prime-1600x1200.png"
-	inkjoyGreenName        = "color-primaries-green-blend-1600x1200.png"
-	inkjoyGreenPetalsName  = "color-primaries-green-petals-1600x1200.png"
-	inkjoyGreenUniformName   = "color-primaries-green-uniform-248-1600x1200.png"
-	inkjoyLoLadderName         = "color-primaries-lo-ladder-1600x1200.png"
-	inkjoyBlackUniform248Name  = "color-primaries-black-uniform-248-1600x1200.png"
-	samsungCalibrationName   = "color-primaries-2560x1440.png"
+	inkjoyWhiteFile           = "calibration/inkjoy-white.png"
+	inkjoyGreenFile           = "calibration/inkjoy-green.png"
+	inkjoyWhiteName           = "color-primaries-white-prime-1600x1200.png"
+	inkjoyGreenName           = "color-primaries-green-blend-1600x1200.png"
+	inkjoyGreenPetalsName     = "color-primaries-green-petals-1600x1200.png"
+	inkjoyGreenUniformName    = "color-primaries-green-uniform-248-1600x1200.png"
+	inkjoyLoLadderName        = "color-primaries-lo-ladder-1600x1200.png"
+	inkjoyBlackUniform248Name = "color-primaries-black-uniform-248-1600x1200.png"
 )
 
 func isProgrammaticInkJoyCalibration(name string) bool {
@@ -41,8 +37,10 @@ func isLoLadderPrimariesCalibration(name string) bool {
 	return strings.EqualFold(name, inkjoyLoLadderName)
 }
 
+// inkjoyCalibrationPNG is the default 6-ink InkJoy primaries grid (1600x1200),
+// for previews with no device; sends draw one per device (inkjoyCalibrationChart).
 func inkjoyCalibrationPNG() ([]byte, error) {
-	return calibrationFS.ReadFile(inkjoyCalibrationFile)
+	return primariesChartPNG("InkJoy", colorNames, PaletteInkJoySend[:], frameW, frameH)
 }
 
 func inkjoyWhitePNG() ([]byte, error) {
@@ -53,110 +51,10 @@ func inkjoyGreenPNG() ([]byte, error) {
 	return calibrationFS.ReadFile(inkjoyGreenFile)
 }
 
-func samsungCalibrationPNG() ([]byte, error) {
-	return calibrationFS.ReadFile(samsungCalibrationFile)
-}
-
-func (s *ImageStore) ensureInkJoyCalibrationID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyCalibrationName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyCalibrationPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyCalibrationName)
-}
-
-func (s *ImageStore) ensureInkJoyWhiteID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyWhiteName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyWhitePNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyWhiteName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenPetalsID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenPetalsName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenPetalsName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenUniformID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenUniformName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenUniformName)
-}
-
-func (s *ImageStore) ensureInkJoyBlackUniform248ID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyBlackUniform248Name {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyBlackUniform248PNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyBlackUniform248Name)
+// samsungCalibrationPNG is the Samsung primaries grid at w x h (the frame's
+// display profile, so portrait frames get a portrait chart).
+func samsungCalibrationPNG(w, h int) ([]byte, error) {
+	return primariesChartPNG("Samsung", colorNames, PaletteSamsungSend[:], w, h)
 }
 
 func inkjoyBlackUniform248PNG() ([]byte, error) {
@@ -172,23 +70,6 @@ func inkjoyBlackUniform248PNG() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-func (s *ImageStore) ensureInkJoyLoLadderPrimariesID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyLoLadderName {
-			return m.ID, nil
-		}
-	}
-	data, err := loLadderPrimariesPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyLoLadderName)
 }
 
 func loLadderPrimariesPNG() ([]byte, error) {
@@ -251,7 +132,7 @@ func calibrationPNG(kind string) ([]byte, string, error) {
 		data, err := inkjoyBlackUniform248PNG()
 		return data, "image/png", err
 	case "samsung":
-		data, err := samsungCalibrationPNG()
+		data, err := samsungCalibrationPNG(samsungW, samsungH)
 		return data, "image/png", err
 	default:
 		return nil, "", fmt.Errorf("unknown calibration kind %q", kind)

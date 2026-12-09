@@ -152,6 +152,13 @@ func bridgeEncodeInkJoy(
 	portrait := dev.Portrait
 	nativeDims := body.NativeDims
 
+	if body.Calibration != nil {
+		// Drawn by the hub for this send; not a library image, so nothing to
+		// fetch and nothing to cache under an image ID.
+		return hub.images.encodeInkJoyCalibration(body.Calibration, portrait, nativeDims, body.InkJoy28,
+			protocolRGBToPalette(body.ColorOverride), body.Transition)
+	}
+
 	meta, raw, err := fetchHubImage(ctx, body.HubBaseURL, body.ImageID)
 	if err != nil {
 		return nil, err
@@ -170,7 +177,7 @@ func bridgeEncodeInkJoy(
 	}
 
 	// ColorOverride travels in the send command itself (resolved by the hub from
-	// its own Device.ColorOverride at send time) rather than the bridge's local
+	// its own colour override store at send time) rather than the bridge's local
 	// Device copy — the bridge has no calibration state of its own to keep in
 	// sync. See protocol.SendImageBody.ColorOverride.
 	colorOverride := protocolRGBToPalette(body.ColorOverride)
@@ -275,7 +282,7 @@ func buildSendImageBody(h *Hub, dev *Device, imageID, overlayToken, sendID strin
 		OverlayToken:  overlayToken,
 		SendID:        sendID,
 		HubBaseURL:    hubBaseURL(h.serverAddr),
-		ColorOverride: paletteToProtocolRGB(dev.ColorOverride),
+		ColorOverride: paletteToProtocolRGB(h.devices.ColorOverride(dev.ID)),
 		Transition:    dev.Transition,
 	}
 	if h.images != nil {

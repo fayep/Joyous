@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -70,14 +71,11 @@ type Device struct {
 	Panel            string    `json:"panel,omitempty"`             // panel SKU from login (e.g. "10", "28.5"); see inkjoybridge.PanelGeometries
 	ProtocolT        int       `json:"protocol_t,omitempty"`        // T from login ver; see inkjoybridge.InkJoyPNGProtocolT
 	DeepSleepActive  bool      `json:"deep_sleep_active,omitempty"` // samsung: overnight deep sleep (button wake)
-	// ColorOverride is a per-device snapshot of the panel's ink RGB values (one
-	// per ink, in palette-index order: 6, or 8 for the 28.5" — see InkNames),
-	// captured at save time. nil means "use the panel's standard palette"
-	// (standardColorPipeline); a saved override doesn't follow later changes
-	// to that standard, so reset it to pick one up.
-	ColorOverride []PaletteRGB `json:"color_override,omitempty"`
+	// The per-device ink palette override isn't a Device field: the hub owns it
+	// and keeps it in color_overrides.json (DeviceRegistry.ColorOverride), out
+	// of reach of the bridges' copies of the device list.
 	// DeviceReportedP2 is the device's own factory/NVS P2 calibration, reported
-	// at login (see inkjoybridge.LoginInfo.P2). Distinct from ColorOverride
+	// at login (see inkjoybridge.LoginInfo.P2). Distinct from the hub's colour override
 	// (a human-saved override via the calibration UI) — this is what the UI
 	// pre-fills with before any human override exists, so a Seeed clone (or
 	// other non-real-InkJoy panel) starts from a value tuned for its own panel
@@ -101,6 +99,15 @@ type DeviceRegistry struct {
 	mu  sync.RWMutex
 	m   map[string]*Device
 	dir string
+
+	// colorOverrides is each device's ink palette override: one RGB per ink,
+	// in palette-index order (6, or 8 for the 28.5"; see InkNames), captured
+	// at save time. A device with no entry uses its panel's standard palette;
+	// an override doesn't follow later changes to that standard. Persisted to
+	// color_overrides.json only when ownsColorOverrides (the hub).
+	colorOverrides       map[string][]PaletteRGB
+	ownsColorOverrides   bool
+	colorOverridesLoaded bool
 }
 
 // NewDeviceRegistry creates a DeviceRegistry. Call Load() to restore from disk.
@@ -465,8 +472,8 @@ func (d *Device) TransitionKind() string {
 }
 
 // inkNames8 names an 8-ink InkJoy palette (paletteInkJoy28Display's order):
-// the shared 6, then goldenrod and orange.
-var inkNames8 = append(append([]string(nil), colorNames...), "goldenrod", "orange")
+// the shared 6, then pale goldenrod and orange.
+var inkNames8 = append(append([]string(nil), colorNames...), "pale goldenrod", "orange")
 
 // InkNames lists this device's panel inks in palette-index order; its length
 // is the size a ColorOverride must have. For InkJoy it follows the hardware
@@ -500,19 +507,6 @@ func (r *DeviceRegistry) SetSessionIDs(mac, deviceID, uid string) {
 	if found {
 		_ = r.Save()
 	}
-}
-
-// SetColorOverride stores (or, if palette is nil, clears) a per-device ink
-// palette snapshot. Returns false if the device isn't registered.
-func (r *DeviceRegistry) SetColorOverride(id string, palette []PaletteRGB) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d, ok := r.m[id]
-	if !ok {
-		return false
-	}
-	d.ColorOverride = palette
-	return true
 }
 
 // UpsertSamsung registers or refreshes a Samsung frame from SSDP discovery.
@@ -890,8 +884,22 @@ func (r *DeviceRegistry) Load() error {
 	if err := json.Unmarshal(data, &devs); err != nil {
 		return err
 	}
+	// Overrides used to be stored in devices.json as color_override.
+	var legacyRows []struct {
+		ID            string       `json:"id"`
+		ColorOverride []PaletteRGB `json:"color_override"`
+	}
+	_ = json.Unmarshal(data, &legacyRows)
+	legacy := map[string][]PaletteRGB{}
+	for _, l := range legacyRows {
+		if l.ID != "" && l.ColorOverride != nil {
+			legacy[l.ID] = l.ColorOverride
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Even if writing the file fails, the seeded overrides stay in memory.
+	seedErr := r.seedColorOverridesLocked(legacy)
 	for _, d := range devs {
 		d.Connected = false
 		migrateDevice(d)
@@ -906,6 +914,9 @@ func (r *DeviceRegistry) Load() error {
 			}
 		}
 		r.m[d.ID] = d
+	}
+	if seedErr != nil {
+		return fmt.Errorf("seed %s: %w", colorOverridesFile, seedErr)
 	}
 	return nil
 }

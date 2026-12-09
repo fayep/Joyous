@@ -74,7 +74,11 @@ func main() {
 
 	log.Printf("inkjoy-bridge version %s", linkmeta.Version)
 
-	devices := NewDeviceRegistry(*dataDir)
+	registryDir := bridgeRegistryDir(*dataDir, *hubDataDir, "inkjoy")
+	if err := os.MkdirAll(registryDir, 0755); err != nil {
+		log.Fatalf("device registry dir: %v", err)
+	}
+	devices := NewDeviceRegistry(registryDir)
 	if err := devices.Load(); err != nil {
 		log.Printf("warn: load devices: %v", err)
 	}
@@ -215,10 +219,23 @@ func main() {
 		// -- more correct than a stale snapshot, and this is the only
 		// path that ever reaches here now, so there's nothing left to
 		// drift.
+		if entry.calibration != nil {
+			body := protocol.SendImageBody{
+				SendID:        entry.sendID,
+				HubBaseURL:    entry.hubBaseURL,
+				ColorOverride: entry.colorOverride,
+				Transition:    dev.Transition,
+				Calibration:   entry.calibration,
+			}
+			return bridgeDeliverInkJoyImage(bridgeCtx, srv, encodeHub, sendDelivery, inkjoyRetry, hubInkjoyCache, dev, body)
+		}
 		body, err := buildSendImageBody(encodeHub, dev, entry.imageID, entry.overlayToken, entry.sendID, nil, nil)
 		if err != nil {
 			return err
 		}
+		// The colour override is the hub's (the bridge's registry has none);
+		// keep the one the hub sent with the original command.
+		body.ColorOverride = entry.colorOverride
 		return bridgeDeliverInkJoyImage(bridgeCtx, srv, encodeHub, sendDelivery, inkjoyRetry, hubInkjoyCache, dev, body)
 	})
 
@@ -402,6 +419,9 @@ func bridgeDeliverInkJoyImage(
 		return fmt.Errorf("encode: %w", err)
 	}
 	cacheName := inkjoyAlbumCacheName(body.ImageID, body.OverlayToken, dev.Portrait)
+	if body.Calibration != nil {
+		cacheName = calibrationPlayPrefix + ContentHash(bin)
+	}
 
 	// PNG/ContentCache (Firmware/include/content_cache.h) only for clone
 	// firmware new enough to decode it -- see InkJoyPNGProtocolT. Real
@@ -410,6 +430,9 @@ func bridgeDeliverInkJoyImage(
 	if inkjoybridge.LocalOnlyHardware(dev.HardwareModel) && dev.ProtocolT >= inkjoybridge.InkJoyPNGProtocolT {
 		colorOverride := protocolRGBToPalette(body.ColorOverride)
 		palette := encodeHub.images.devicePaletteRGB(body.ImageID, colorOverride)
+		if body.Calibration != nil {
+			palette = paletteRGBBytesFromFloat(encodeHub.images.colorPipelineForMetaOverride(ImageMeta{}, colorOverride).InkJoyDisplay)
+		}
 		pw, ph := frameW, frameH
 		if useNativeDims {
 			pw, ph = frameH, frameW
@@ -421,7 +444,11 @@ func bridgeDeliverInkJoyImage(
 		ext, cacheBytes, hash = ".png", png, ContentHash(bin)
 	}
 
-	if err := cache.SaveExt(dev.MAC, cacheName, ext, cacheBytes); err != nil {
+	saveCache := cache.SaveExt
+	if body.Calibration != nil {
+		saveCache = cache.SaveCalibration // one calibration play file per frame
+	}
+	if err := saveCache(dev.MAC, cacheName, ext, cacheBytes); err != nil {
 		return fmt.Errorf("cache: %w", err)
 	}
 	cachePath := cache.extPath(dev.MAC, cacheName, ext)
@@ -459,7 +486,9 @@ func bridgeDeliverInkJoyImage(
 	payload, msgid := buildPlayPayload(dev.MAC, imgURL, reuseMsgid, hash, overlayWire)
 	if body.SendID != "" && sendDelivery != nil {
 		sendDelivery.BindInkJoy(body.SendID, msgid)
-		if inkjoyRetry != nil {
+		if inkjoyRetry != nil && body.Calibration != nil {
+			inkjoyRetry.TrackCalibrationFromBridge(body.SendID, dev.ID, body.HubBaseURL, body.ColorOverride, body.Calibration)
+		} else if inkjoyRetry != nil {
 			inkjoyRetry.TrackFromBridge(body.SendID, dev.ID, body.ImageID, body.OverlayToken, body.HubBaseURL, body.ColorOverride)
 		}
 	}

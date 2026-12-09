@@ -41,7 +41,7 @@ func (h *Hub) handleDeviceColorGet(w http.ResponseWriter, r *http.Request, id st
 	json.NewEncoder(w).Encode(map[string]any{
 		"names":          names,
 		"bridge_default": paletteSliceToJSON(bridgeDefault),
-		"override":       dev.ColorOverride,
+		"override":       h.devices.ColorOverride(id),
 	})
 }
 
@@ -78,8 +78,10 @@ func (h *Hub) handleDeviceColorPut(w http.ResponseWriter, r *http.Request, id st
 			}
 		}
 	}
-	h.devices.SetColorOverride(id, body.Palette)
-	h.devices.Save()
+	if _, err := h.devices.SetColorOverride(id, body.Palette); err != nil {
+		http.Error(w, "saving colour override: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if h.images != nil {
 		_ = h.images.ClearDeviceBinCache(id)
 	}

@@ -34,108 +34,99 @@ func (h *Hub) handleCalibrationPNG(w http.ResponseWriter, r *http.Request, kind 
 		return
 	}
 	data, contentType, err := calibrationPNG(kind)
+	// ?device=<id> previews the primaries chart that device would be sent.
+	if id := r.URL.Query().Get("device"); kind == "inkjoy" && id != "" && h.devices != nil {
+		if dev, ok := h.devices.Get(id); ok {
+			_, data, err = inkjoyCalibrationChart(dev)
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if r.URL.Query().Has("device") {
+		// Follows the device's ink count and orientation, which can change.
+		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.Write(data)
 }
 
 func (h *Hub) handleInkJoyCalibrationSend(w http.ResponseWriter, r *http.Request) {
-	if h.images == nil {
-		http.Error(w, "images not configured", http.StatusInternalServerError)
+	dev, ok := h.inkjoyCalibrationDevice(w, r)
+	if !ok {
 		return
 	}
+	name, png, err := inkjoyCalibrationChart(dev)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("inkjoy calibration: sending %d-ink primaries chart to %s", len(dev.InkNames()), dev.ID)
+	h.writeCalibrationSend(w, r, dev, name, png)
+}
+
+// inkjoyCalibrationDevice decodes {"device_id": …} and looks the frame up,
+// writing the error response itself when it fails.
+func (h *Hub) inkjoyCalibrationDevice(w http.ResponseWriter, r *http.Request) (*Device, bool) {
 	var body struct {
 		DeviceID string `json:"device_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.DeviceID == "" {
 		http.Error(w, "device_id required", http.StatusBadRequest)
-		return
+		return nil, false
 	}
-	calID, err := h.images.ensureInkJoyCalibrationID()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	dev, ok := h.devices.Get(body.DeviceID)
+	if !ok {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return nil, false
 	}
+	return dev, true
+}
 
-	log.Printf("inkjoy calibration: sending primaries chart (green swatch uses lo=248)")
-
-	sendID, err := h.SendImageToDeviceSession(body.DeviceID, calID, "", requestSessionID(r))
+// writeCalibrationSend sends a calibration chart to dev and writes the
+// {ok, send_id} response.
+func (h *Hub) writeCalibrationSend(w http.ResponseWriter, r *http.Request, dev *Device, name string, png []byte) {
+	sendID, err := h.sendInkJoyCalibration(dev, name, png, requestSessionID(r))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"ok":       true,
-		"send_id":  sendID,
-		"image_id": calID,
+		"ok":      true,
+		"send_id": sendID,
 	})
 }
 
 func (h *Hub) handleInkJoyBlack248CalibrationSend(w http.ResponseWriter, r *http.Request) {
-	if h.images == nil {
-		http.Error(w, "images not configured", http.StatusInternalServerError)
+	dev, ok := h.inkjoyCalibrationDevice(w, r)
+	if !ok {
 		return
 	}
-	var body struct {
-		DeviceID string `json:"device_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.DeviceID == "" {
-		http.Error(w, "device_id required", http.StatusBadRequest)
-		return
-	}
-	primeID, err := h.images.ensureInkJoyBlackUniform248ID()
+	png, err := inkjoyBlackUniform248PNG()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	log.Printf("inkjoy calibration: black uniform lo=248 prime")
-	sendID, err := h.SendImageToDeviceSession(body.DeviceID, primeID, "", requestSessionID(r))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"ok":       true,
-		"send_id":  sendID,
-		"image_id": primeID,
-	})
+	h.writeCalibrationSend(w, r, dev, inkjoyBlackUniform248Name, png)
 }
 
 func (h *Hub) handleInkJoyLoLadderCalibrationSend(w http.ResponseWriter, r *http.Request) {
-	if h.images == nil {
-		http.Error(w, "images not configured", http.StatusInternalServerError)
+	dev, ok := h.inkjoyCalibrationDevice(w, r)
+	if !ok {
 		return
 	}
-	var body struct {
-		DeviceID string `json:"device_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.DeviceID == "" {
-		http.Error(w, "device_id required", http.StatusBadRequest)
-		return
-	}
-	calID, err := h.images.ensureInkJoyLoLadderPrimariesID()
+	png, err := loLadderPrimariesPNG()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	log.Printf("inkjoy calibration: lo-ladder primaries × lo grid (play 2/2)")
-	sendID, err := h.SendImageToDeviceSession(body.DeviceID, calID, "", requestSessionID(r))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"ok":       true,
-		"send_id":  sendID,
-		"image_id": calID,
-	})
+	h.writeCalibrationSend(w, r, dev, inkjoyLoLadderName, png)
 }
 
 func (h *Hub) handleSamsungCalibration(w http.ResponseWriter, r *http.Request, frameID string) {
@@ -153,7 +144,8 @@ func (h *Hub) handleSamsungCalibration(w http.ResponseWriter, r *http.Request, f
 		http.Error(w, "frame not registered on hub", http.StatusNotFound)
 		return
 	}
-	pngData, err := samsungCalibrationPNG()
+	profile := h.samsungDisplayProfile(dev, frameID)
+	pngData, err := samsungCalibrationPNG(profile.Width, profile.Height)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

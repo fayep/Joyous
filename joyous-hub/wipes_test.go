@@ -30,7 +30,7 @@ func TestFlatCalibrationWipeGrid(t *testing.T) {
 	green := flatCalibrationWipeGrid(inkjoyGreenName)
 	petals := flatCalibrationWipeGrid(inkjoyGreenPetalsName)
 	uniform := flatCalibrationWipeGrid(inkjoyGreenUniformName)
-	vertical := flatCalibrationWipeGrid(inkjoyCalibrationName)
+	vertical := flatCalibrationWipeGrid("color-primaries-6ink-1600x1200.png")
 	blend := calibrationBlendWipeGrid()
 	if wipeFingerprint(white) != wipeFingerprint(blend) {
 		t.Fatal("white calibration should use blend wipe")

@@ -96,7 +96,9 @@ async function sendColorCalChart(deviceId){
   try{
     let delivered=false;
     if(type==='samsung'){
-      const r=await fetch('/api/samsung/'+encodeURIComponent(deviceId)+'/calibration',{method:'POST',headers:sessionHeaders()});
+      // The Samsung routes key on the frame ID (MAC / dashed IP), not the hub device ID.
+      const frameId=samsungFrameIDFromDevice(dev);
+      const r=await fetch('/api/samsung/'+encodeURIComponent(frameId)+'/calibration',{method:'POST',headers:sessionHeaders()});
       if(!r.ok) throw new Error(await r.text());
       const j=await r.json();
       delivered=j.send_id?await watchSendProgress(j.send_id,{type:'samsung'}):false;
