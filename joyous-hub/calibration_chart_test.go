@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"joyous-hub/inkjoybridge"
+	"joyous-hub/protocol"
 )
 
 // One swatch per palette ink, at the panel's size in its hanging orientation.
@@ -87,27 +88,31 @@ func TestCalibrationPNGHandlerPerDevice(t *testing.T) {
 }
 
 // The 28.5" encoder snaps a flat chart to exact inks instead of dithering it,
-// so every ink's bar reaches the panel.
+// so every ink's bar reaches the panel, in both hanging orientations.
 func TestInkJoy28FlatChartSnapsToEveryInk(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	dev := &Device{ID: "AABBCCDDEE28", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy28, Portrait: true}
-	id, err := store.ensureInkJoyCalibrationChartID(dev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := store.inkjoy28Render(id, true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	counts := make([]int, 8)
-	for _, row := range r.idx {
-		for _, v := range row {
-			counts[v]++
+	for _, portrait := range []bool{false, true} {
+		store := NewImageStore(t.TempDir())
+		dev := &Device{ID: "AABBCCDDEE28", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy28, Portrait: portrait}
+		name, png, err := inkjoyCalibrationChart(dev)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for i, c := range counts {
-		if c < ij28W*ij28H/16 {
-			t.Fatalf("ink %d (%s) covers %d px on the panel, want a whole bar", i, inkNames8[i], c)
+		iji3, err := store.encodeInkJoyCalibration(&protocol.CalibrationImage{Name: name, PNG: png}, portrait, false, true, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, plane, err := parseIJI3(iji3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[byte]int{}
+		for _, b := range plane {
+			counts[b&7]++
+		}
+		for i, code := range hiBytes8 {
+			if counts[code] < ij28W*ij28H/16 {
+				t.Fatalf("portrait=%t: ink %d (%s) covers %d px on the panel, want a whole bar", portrait, i, inkNames8[i], counts[code])
+			}
 		}
 	}
 }
@@ -118,11 +123,11 @@ func TestInkJoy10GridChartSnapsToEveryInk(t *testing.T) {
 	for _, portrait := range []bool{false, true} {
 		store := NewImageStore(t.TempDir())
 		dev := &Device{ID: "AABBCCDDEE10", Type: DeviceTypeInkJoy, HardwareModel: inkjoybridge.HardwareModelInkJoy10, Portrait: portrait}
-		id, err := store.ensureInkJoyCalibrationChartID(dev)
+		name, png, err := inkjoyCalibrationChart(dev)
 		if err != nil {
 			t.Fatal(err)
 		}
-		bin, err := store.ServeBinOrientationForDevice(id, portrait, nil, dev.ID, "", false)
+		bin, err := store.encodeInkJoyCalibration(&protocol.CalibrationImage{Name: name, PNG: png}, portrait, false, false, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}

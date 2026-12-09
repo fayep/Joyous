@@ -164,9 +164,22 @@ func (s *ImageStore) inkjoy28Render(id string, portrait bool, colorOverride []Pa
 	if err != nil {
 		return ij28Render{}, err
 	}
-	img = inkjoy28PanelImage(img, meta, portrait)
+	r, err := inkjoy28RenderImage(inkjoy28PanelImage(img, meta, portrait), meta.FlatRGB, pipe, colorOverride)
+	if err != nil {
+		return ij28Render{}, err
+	}
+	inkjoy28IdxCache.put(key, r)
+	if err := writeInkJoy28Render(diskPath, r); err != nil {
+		log.Printf("inkjoy28: disk cache write %s: %v", diskPath, err)
+	}
+	return r, nil
+}
+
+// inkjoy28RenderImage renders a panel-native 2160x3060 image (from
+// inkjoy28PanelImage) to ink indices and luminance transition steps.
+func inkjoy28RenderImage(img image.Image, flatRGB bool, pipe ColorPipeline, colorOverride []PaletteRGB) (ij28Render, error) {
 	var indices [][]byte
-	if meta.FlatRGB {
+	if flatRGB {
 		// Calibration chart: each pixel goes to its nearest P1 ink, undithered,
 		// so every bar lands on exactly one ink.
 		indices = snapToPaletteIndices(img, paletteInkJoy8Send[:])
@@ -179,12 +192,7 @@ func (s *ImageStore) inkjoy28Render(id string, portrait bool, colorOverride []Pa
 		return ij28Render{}, fmt.Errorf("inkjoy28: dither grid %dx%d, want %dx%d",
 			len(indices[0]), len(indices), ij28W, ij28H)
 	}
-	r := ij28Render{idx: indices, lum: luminanceSteps28(img)}
-	inkjoy28IdxCache.put(key, r)
-	if err := writeInkJoy28Render(diskPath, r); err != nil {
-		log.Printf("inkjoy28: disk cache write %s: %v", diskPath, err)
-	}
-	return r, nil
+	return ij28Render{idx: indices, lum: luminanceSteps28(img)}, nil
 }
 
 // inkjoy28RenderKey hashes every input of the 28.5" dither.

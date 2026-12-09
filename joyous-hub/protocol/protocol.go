@@ -229,6 +229,20 @@ type SendImageBody struct {
 	// Device.Transition): a 10" wipe or a 28.5" transition, "" for the standard
 	// one. Like ColorOverride it applies to this one encode only.
 	Transition string `json:"transition,omitempty"`
+	// Calibration, when set, is a calibration chart or test pattern drawn by
+	// the hub for this one send. It replaces ImageID: it is not a library
+	// image, so the bridge must not fetch or cache it as one. The bridge
+	// keeps a single calibration play file per frame and replaces it on the
+	// next calibration send.
+	Calibration *CalibrationImage `json:"calibration,omitempty"`
+}
+
+// CalibrationImage is a calibration chart sent with the command. Name picks
+// how it is encoded (flat ink snap for "color-primaries-…" charts; the 10"'s
+// built-in lo-ladder and black-prime bins); PNG is the drawn image.
+type CalibrationImage struct {
+	Name string `json:"name"`
+	PNG  []byte `json:"png"`
 }
 
 // RGB is a wire-safe 0-255 color triple (device-agnostic — used for any

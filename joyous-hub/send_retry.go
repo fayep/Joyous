@@ -36,6 +36,9 @@ type inkjoyRetryEntry struct {
 	overlayToken  string
 	hubBaseURL    string
 	colorOverride []protocol.RGB
+	// calibration is set for a calibration send: retries re-render it,
+	// since there is no library image to rebuild the send from.
+	calibration *protocol.CalibrationImage
 	attempts      int
 	created       time.Time
 	lastAttempt   time.Time
@@ -84,16 +87,21 @@ func (r *InkJoySendRetry) deviceIDForSend(sendID string) string {
 
 // Track watches an InkJoy send until play_ack completes or retries are exhausted.
 func (r *InkJoySendRetry) Track(sendID, deviceID, imageID, overlayToken string) {
-	r.track(sendID, deviceID, imageID, overlayToken, "", nil)
+	r.track(sendID, deviceID, imageID, overlayToken, "", nil, nil)
 }
 
 // TrackFromBridge is Track with hub_base_url and the hub-resolved color
 // override for bridge-side encode retries — see protocol.SendImageBody.ColorOverride.
 func (r *InkJoySendRetry) TrackFromBridge(sendID, deviceID, imageID, overlayToken, hubBaseURL string, colorOverride []protocol.RGB) {
-	r.track(sendID, deviceID, imageID, overlayToken, hubBaseURL, colorOverride)
+	r.track(sendID, deviceID, imageID, overlayToken, hubBaseURL, colorOverride, nil)
 }
 
-func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken, hubBaseURL string, colorOverride []protocol.RGB) {
+// TrackCalibrationFromBridge is TrackFromBridge for a calibration send.
+func (r *InkJoySendRetry) TrackCalibrationFromBridge(sendID, deviceID, hubBaseURL string, colorOverride []protocol.RGB, cal *protocol.CalibrationImage) {
+	r.track(sendID, deviceID, "", "", hubBaseURL, colorOverride, cal)
+}
+
+func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken, hubBaseURL string, colorOverride []protocol.RGB, cal *protocol.CalibrationImage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if oldSendID, ok := r.byDevice[deviceID]; ok && oldSendID != sendID {
@@ -122,6 +130,7 @@ func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken, hubBase
 		overlayToken:  overlayToken,
 		hubBaseURL:    hubBaseURL,
 		colorOverride: colorOverride,
+		calibration:   cal,
 		attempts:      attempts,
 		created:       created,
 		lastAttempt:   time.Now(),
@@ -323,6 +332,11 @@ func (r *InkJoySendRetry) doRetry(entry *inkjoyRetryEntry) {
 		return
 	}
 	if r.hub == nil {
+		return
+	}
+	if entry.calibration != nil {
+		// Only the bridge (which has a resender) tracks calibration sends.
+		r.Clear(entry.sendID)
 		return
 	}
 	dev, ok := r.hub.devices.Get(entry.deviceID)

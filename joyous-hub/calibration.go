@@ -57,91 +57,6 @@ func samsungCalibrationPNG(w, h int) ([]byte, error) {
 	return primariesChartPNG("Samsung", colorNames, PaletteSamsungSend[:], w, h)
 }
 
-func (s *ImageStore) ensureInkJoyWhiteID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyWhiteName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyWhitePNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyWhiteName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenPetalsID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenPetalsName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenPetalsName)
-}
-
-func (s *ImageStore) ensureInkJoyGreenUniformID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyGreenUniformName {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyGreenPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyGreenUniformName)
-}
-
-func (s *ImageStore) ensureInkJoyBlackUniform248ID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyBlackUniform248Name {
-			return m.ID, nil
-		}
-	}
-	data, err := inkjoyBlackUniform248PNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyBlackUniform248Name)
-}
-
 func inkjoyBlackUniform248PNG() ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, frameW, frameH))
 	black := color.RGBA{0, 0, 0, 255}
@@ -155,23 +70,6 @@ func inkjoyBlackUniform248PNG() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-func (s *ImageStore) ensureInkJoyLoLadderPrimariesID() (string, error) {
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if m.Name == inkjoyLoLadderName {
-			return m.ID, nil
-		}
-	}
-	data, err := loLadderPrimariesPNG()
-	if err != nil {
-		return "", err
-	}
-	return s.Store(bytes.NewReader(data), inkjoyLoLadderName)
 }
 
 func loLadderPrimariesPNG() ([]byte, error) {

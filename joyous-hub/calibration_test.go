@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"joyous-hub/protocol"
 )
 
 func TestCalibrationPNGs(t *testing.T) {
@@ -79,83 +81,6 @@ func TestInkJoyGreenPNG(t *testing.T) {
 	}
 }
 
-func TestEnsureInkJoyGreenUniformID(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	id1, err := store.ensureInkJoyGreenUniformID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := store.ensureInkJoyGreenUniformID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id1 != id2 {
-		t.Fatalf("expected same id, got %s and %s", id1, id2)
-	}
-	bin, err := store.ServeBin(id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, lo := FromBin(bin, frameW, frameH)
-	for y := range frameH {
-		for x := range frameW {
-			if lo[y][x] != 248 {
-				t.Fatalf("lo at %d,%d = %d, want 248", x, y, lo[y][x])
-			}
-		}
-	}
-}
-
-func TestEnsureInkJoyGreenPetalsID(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	id1, err := store.ensureInkJoyGreenPetalsID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := store.ensureInkJoyGreenPetalsID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id1 != id2 {
-		t.Fatalf("expected same id, got %s and %s", id1, id2)
-	}
-	bin, err := store.ServeBin(id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, lo := FromBin(bin, frameW, frameH)
-	if wipeFingerprint(lo) != wipeFingerprint(calibrationGreenPetalsWipeGrid()) {
-		t.Fatal("green petals calibration bin should use petals wipe")
-	}
-}
-
-func TestEnsureInkJoyGreenID(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	id1, err := store.ensureInkJoyGreenID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := store.ensureInkJoyGreenID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id1 != id2 {
-		t.Fatalf("expected same id, got %s and %s", id1, id2)
-	}
-	meta, err := store.readMeta(id1)
-	if err != nil || !meta.FlatRGB {
-		t.Fatalf("expected flat_rgb green meta: %+v err=%v", meta, err)
-	}
-	bin, err := store.ServeBin(id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, lo := FromBin(bin, frameW, frameH)
-	if wipeFingerprint(lo) != wipeFingerprint(calibrationGreenWipeGrid()) {
-		t.Fatal("green calibration bin should use blend wipe")
-	}
-}
-
 func TestCalibrationPNGHandler(t *testing.T) {
 	dir := t.TempDir()
 	h := &Hub{images: NewImageStore(dir)}
@@ -172,70 +97,6 @@ func TestCalibrationPNGHandler(t *testing.T) {
 	}
 }
 
-func TestEnsureInkJoyCalibrationID(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	dev := &Device{ID: "AABBCCDDEE10", Type: DeviceTypeInkJoy}
-	id1, err := store.ensureInkJoyCalibrationChartID(dev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := store.ensureInkJoyCalibrationChartID(dev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id1 != id2 {
-		t.Fatalf("expected same id, got %s and %s", id1, id2)
-	}
-	meta, err := store.readMeta(id1)
-	if err != nil || !meta.FlatRGB {
-		t.Fatalf("expected flat_rgb calibration meta: %+v err=%v", meta, err)
-	}
-	bin, err := store.ServeBin(id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hi, _ := FromBin(bin, frameW, frameH)
-	greenCount := 0
-	for y := range frameH {
-		for x := range frameW {
-			if hi[y][x] != inkJoyGreenHi {
-				continue
-			}
-			greenCount++
-		}
-	}
-	if greenCount == 0 {
-		t.Fatal("primaries chart should include green hi pixels")
-	}
-}
-
-func TestEnsureInkJoyWhiteID(t *testing.T) {
-	store := NewImageStore(t.TempDir())
-	id1, err := store.ensureInkJoyWhiteID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := store.ensureInkJoyWhiteID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id1 != id2 {
-		t.Fatalf("expected same id, got %s and %s", id1, id2)
-	}
-	meta, err := store.readMeta(id1)
-	if err != nil || !meta.FlatRGB {
-		t.Fatalf("expected flat_rgb white meta: %+v err=%v", meta, err)
-	}
-	bin, err := store.ServeBin(id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, lo := FromBin(bin, frameW, frameH)
-	if wipeFingerprint(lo) != wipeFingerprint(calibrationWhiteWipeGrid()) {
-		t.Fatal("white calibration bin should use blend wipe")
-	}
-}
-
 func TestBlackUniform248Bin(t *testing.T) {
 	bin := BuildBlackUniform248Bin(1600, 1200)
 	hi, lo := FromBin(bin, 1600, 1200)
@@ -246,18 +107,15 @@ func TestBlackUniform248Bin(t *testing.T) {
 
 func TestInkJoyLoLadderPrimariesBin(t *testing.T) {
 	store := NewImageStore(t.TempDir())
-	id, err := store.ensureInkJoyLoLadderPrimariesID()
+	png, err := loLadderPrimariesPNG()
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, err := store.readMeta(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if meta.FlatRGB {
+	cal := &protocol.CalibrationImage{Name: inkjoyLoLadderName, PNG: png}
+	if isFlatCalibrationName(cal.Name) {
 		t.Fatal("lo ladder should not use flat RGB snap")
 	}
-	bin, err := store.ServeBin(id)
+	bin, err := store.encodeInkJoyCalibration(cal, false, false, false, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,11 +128,11 @@ func TestInkJoyLoLadderPrimariesBin(t *testing.T) {
 	if lo[my][mx] != 0 || hi[my][mx+cellW/6+1] != 0x02 {
 		t.Fatalf("cell pattern: lo=%d hi white=0x%02x", lo[my][mx], hi[my][mx+cellW/6+1])
 	}
-	bin2, err := store.ServeBin(id)
+	bin2, err := store.encodeInkJoyCalibration(cal, false, false, false, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(bin, bin2) {
-		t.Fatal("lo ladder bin changed on re-serve")
+		t.Fatal("lo ladder bin changed on re-encode")
 	}
 }

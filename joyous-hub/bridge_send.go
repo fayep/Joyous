@@ -152,6 +152,13 @@ func bridgeEncodeInkJoy(
 	portrait := dev.Portrait
 	nativeDims := body.NativeDims
 
+	if body.Calibration != nil {
+		// Drawn by the hub for this send; not a library image, so nothing to
+		// fetch and nothing to cache under an image ID.
+		return hub.images.encodeInkJoyCalibration(body.Calibration, portrait, nativeDims, body.InkJoy28,
+			protocolRGBToPalette(body.ColorOverride), body.Transition)
+	}
+
 	meta, raw, err := fetchHubImage(ctx, body.HubBaseURL, body.ImageID)
 	if err != nil {
 		return nil, err

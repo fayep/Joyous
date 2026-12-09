@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"strings"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -169,23 +168,4 @@ func snapToPaletteIndices(img image.Image, pal [][3]float64) [][]byte {
 		}
 	}
 	return out
-}
-
-// ensureInkJoyCalibrationChartID stores dev's primaries chart once per name
-// (ink count + size) and returns its image ID.
-func (s *ImageStore) ensureInkJoyCalibrationChartID(dev *Device) (string, error) {
-	name, data, err := inkjoyCalibrationChart(dev)
-	if err != nil {
-		return "", err
-	}
-	imgs, err := s.ListImages()
-	if err != nil {
-		return "", err
-	}
-	for _, m := range imgs {
-		if strings.EqualFold(m.Name, name) {
-			return m.ID, nil
-		}
-	}
-	return s.Store(bytes.NewReader(data), name)
 }

@@ -103,6 +103,13 @@ func main() {
 
 	displayPreview := NewDisplayPreviewStore(*dataDir)
 	inkjoyCache := NewInkJoyCache(*dataDir)
+	// Calibration charts are sent inline now; drop the ones earlier builds
+	// stored as library images (and with them out of every album).
+	if removed, err := imageStore.RemoveStoredCalibrationImages(inkjoyCache.dir); err != nil {
+		log.Printf("warn: remove stored calibration images: %v", err)
+	} else if len(removed) > 0 {
+		log.Printf("removed %d stored calibration image(s) from the library: %s", len(removed), strings.Join(removed, ", "))
+	}
 	displayPreview.RestoreFromDisk(devices)
 	samsungStore := NewSamsungStore(*dataDir)
 	samsungBattery := NewSamsungBatteryStore(*dataDir)
