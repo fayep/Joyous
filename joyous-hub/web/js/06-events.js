@@ -58,7 +58,7 @@ function sendImageToFrame(evt, imageId){
   if(evt) evt.stopPropagation();
   const btn=document.getElementById('send-btn-'+imageId);
   ensureDevicesForSend().then(()=>{
-    const frameDevices=devices.filter(d=>d.type==='inkjoy'||d.type==='samsung'||d.type==='nixplay');
+    const frameDevices=devices.filter(d=>d.type==='inkjoy'||d.type==='samsung'||d.type==='nixplay'||d.type==='remarkable');
     if(!frameDevices.length){alert('No frames registered — check Devices tab or Discover.');return;}
     if(frameDevices.length===1){doSend(imageId,frameDevices[0].id,btn);return;}
     if(sendPickerImageId===imageId){closePickers();return;}

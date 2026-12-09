@@ -1,4 +1,4 @@
-.PHONY: build test darwin-arm64 linux-arm linux-mips clean install build-inkjoy-bridge build-samsung-bridge build-nixplay-bridge build-all dither-swatches
+.PHONY: build test darwin-arm64 linux-arm linux-mips clean install build-inkjoy-bridge build-samsung-bridge build-nixplay-bridge build-remarkable-bridge build-all dither-swatches
 
 # A timestamp default (rather than a static "dev") ensures every build gets a distinct
 # linkmeta.Version even when the caller doesn't pass one — see ui_revision.go's uiRevision,
@@ -19,7 +19,10 @@ build-samsung-bridge:
 build-nixplay-bridge:
 	CGO_ENABLED=1 go build -tags nixplaybridge -ldflags "-X joyous-hub/internal/linkmeta.Version=$(VERSION)" -o nixplay-bridge .
 
-build-all: build build-inkjoy-bridge build-samsung-bridge build-nixplay-bridge
+build-remarkable-bridge:
+	CGO_ENABLED=1 go build -tags remarkablebridge -ldflags "-X joyous-hub/internal/linkmeta.Version=$(VERSION)" -o remarkable-bridge .
+
+build-all: build build-inkjoy-bridge build-samsung-bridge build-nixplay-bridge build-remarkable-bridge
 
 # Native macOS build (requires: brew install libheif)
 darwin-arm64:
@@ -51,4 +54,4 @@ linux-mips:
 	GOOS=linux GOARCH=mips GOMIPS=softfloat go build -o joyous-hub-linux-mips .
 
 clean:
-	rm -f joyous-hub inkjoy-bridge samsung-bridge nixplay-bridge joyous-hub-linux-arm joyous-hub-linux-arm64 joyous-hub-linux-mips
+	rm -f joyous-hub inkjoy-bridge samsung-bridge nixplay-bridge remarkable-bridge joyous-hub-linux-arm joyous-hub-linux-arm64 joyous-hub-linux-mips

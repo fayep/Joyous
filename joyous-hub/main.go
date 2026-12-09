@@ -1,4 +1,4 @@
-//go:build !inkjoybridge && !samsungbridge && !nixplaybridge
+//go:build !inkjoybridge && !samsungbridge && !nixplaybridge && !remarkablebridge
 
 package main
 

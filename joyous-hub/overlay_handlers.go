@@ -243,6 +243,8 @@ func (h *Hub) sendImageToDevice(deviceID, imageID, overlayToken string, overlayC
 		err = h.sendSamsungImage(dev, imageID, overlayToken, send.ID, overlayCfg, overlayWeather)
 	case DeviceTypeNixplay:
 		err = h.sendNixplayImage(dev, imageID, overlayToken, send.ID, overlayCfg, overlayWeather)
+	case DeviceTypeRemarkable:
+		err = h.sendRemarkableImage(dev, imageID, overlayToken, send.ID, overlayCfg, overlayWeather)
 	default:
 		err = fmt.Errorf("unsupported device type %q", dev.Type)
 	}

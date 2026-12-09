@@ -230,7 +230,7 @@ function deviceCardHTML(d){
   const label=escHtml(deviceLabel(d));
   const type=d.type||'inkjoy';
   const refreshBtn=type==='inkjoy'?'<button class="btn btn-sm btn-primary" onclick="refreshDevice(\''+d.id+'\')">Refresh display</button> ':'';
-  const colorCalBtn=(type==='inkjoy'||type==='samsung')?'<button class="btn btn-sm" onclick="toggleColorCal(\''+d.id+'\')">Color calibration</button>':'';
+  const colorCalBtn=(type==='inkjoy'||type==='samsung'||type==='remarkable')?'<button class="btn btn-sm" onclick="toggleColorCal(\''+d.id+'\')">Color calibration</button>':'';
   return '<div class="card" id="card-'+d.id+'" data-device-id="'+d.id+'">'+
     '<span class="badge" style="background:#eee;color:#333;margin-right:.5rem">'+type+'</span>'+
     '<strong id="label-'+d.id+'">'+label+'</strong> '+
@@ -260,7 +260,7 @@ function deviceCardHTML(d){
 function applyDevicesSnapshot(newDevices){
   devices=newDevices||[];
   const el=document.getElementById('device-list');
-  if(!devices.length){el.innerHTML='<p>No frames yet. Connect an InkJoy frame via MQTT, or click Discover for Samsung displays.</p>';return;}
+  if(!devices.length){el.innerHTML='<p>No frames yet. Connect an InkJoy frame via MQTT, click Discover for Samsung displays, or add a reMarkable on its tab.</p>';return;}
   if(!el.querySelector('.card')) el.innerHTML=''; // coming from the empty-state message or first load
   const seen=new Set();
   devices.forEach(d=>{

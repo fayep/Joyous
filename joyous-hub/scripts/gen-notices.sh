@@ -12,7 +12,7 @@ cd "$SRC_DIR"
 
 modules="$(
 	for os in darwin linux windows; do
-		for tags in "" inkjoybridge samsungbridge nixplaybridge; do
+		for tags in "" inkjoybridge samsungbridge nixplaybridge remarkablebridge; do
 			GOOS="$os" CGO_ENABLED=1 go list -deps -tags "$tags" \
 				-f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' .
 		done

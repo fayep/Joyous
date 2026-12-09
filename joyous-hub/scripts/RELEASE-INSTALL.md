@@ -1,6 +1,6 @@
 # Installing Joyous
 
-This archive has the hub and its three bridges in `bin/`:
+This archive has the hub and its four bridges in `bin/`:
 
 | Binary | Does |
 |---|---|
@@ -8,6 +8,7 @@ This archive has the hub and its three bridges in `bin/`:
 | `inkjoy-bridge` | InkJoy frames and the Seeed/GooDisplay clones (MQTT; Bluetooth for setup) |
 | `samsung-bridge` | Samsung E-Paper frames |
 | `nixplay-bridge` | Nixplay frames |
+| `remarkable-bridge` | reMarkable Paper Pro tablets (over SSH; needs rm-print on the tablet) |
 
 Run the hub plus the bridges for the frames you have.
 
@@ -19,7 +20,7 @@ Each binary reads its settings from your config folder:
 - **Linux:** `~/.config/Joyous/`
 - **Windows:** `%AppData%\Joyous\`
 
-The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-config.yaml` and `nixplay-config.yaml`. Start from the matching `*.yaml.example` in this archive. A missing file means defaults; `-config <path>` points a binary at another file.
+The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-config.yaml`, `nixplay-config.yaml` and `remarkable-config.yaml`. Start from the matching `*.yaml.example` in this archive. A missing file means defaults; `-config <path>` points a binary at another file.
 
 ## macOS (Apple silicon)
 
@@ -34,6 +35,7 @@ The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-confi
    ```
    Options:
    - `WITH_NIXPLAY=1` adds the Nixplay bridge.
+   - `WITH_REMARKABLE=1` adds the reMarkable bridge. It copies over SSH as the installing user, so that user's key must be on the tablet.
    - `DATA_DIR=...` moves the photo library. The default is `~/Library/Application Support/Joyous/data`.
    - `DISCOVER_SUBNETS=192.168.1` sets your LAN prefix for finding Samsung frames.
 
@@ -47,7 +49,7 @@ The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-confi
 mkdir -p ~/.config/Joyous
 cp config.yaml.example ~/.config/Joyous/config.yaml   # then edit data_dir, server_addr
 ./bin/joyous-hub &
-./bin/inkjoy-bridge &      # and/or samsung-bridge, nixplay-bridge
+./bin/inkjoy-bridge &      # and/or samsung-bridge, nixplay-bridge, remarkable-bridge
 ```
 
 For a long-running install, give each binary a systemd user service.

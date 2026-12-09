@@ -110,6 +110,35 @@ func (h *Hub) sendNixplayImage(dev *Device, imageID, overlayToken, sendID string
 	return err
 }
 
+// sendRemarkableImage sends an album image to a reMarkable Paper Pro's
+// power-off screen. remarkable-bridge renders it (crop, overlay, dither to the
+// panel's 8 inks) and copies the PNG to the tablet over SSH; there is no frame
+// pull, so the bridge's send.complete is the delivery.
+func (h *Hub) sendRemarkableImage(dev *Device, imageID, overlayToken, sendID string, overlayCfg *OverlayConfig, overlayWeather *WeatherSnapshot) error {
+	if h.bridgeCoord == nil || !h.bridgeCoord.BridgeOnline(string(DeviceTypeRemarkable)) {
+		return fmt.Errorf("remarkable bridge offline")
+	}
+	body, err := buildSendImageBody(h, dev, imageID, overlayToken, sendID, overlayCfg, overlayWeather)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	logOutbound("bridge cmd send.image device=%s image=%s crops=%d", dev.ID, imageID, len(body.Crops))
+	err = h.bridgeCoord.PublishCommand(string(DeviceTypeRemarkable), protocol.CmdPayload{
+		Cmd:      protocol.CmdSendImage,
+		DeviceID: dev.ID,
+		Body:     payload,
+	})
+	logFrameSend(dev.ID, imageID, "remarkable", err)
+	if err == nil {
+		h.devices.SetLastImage(dev.ID, imageID, overlayToken)
+	}
+	return err
+}
+
 // resolvedLANIP extracts the host from addr (host:port) and resolves it to a
 // non-loopback LAN IPv4. Falls back to scanning interface addresses if DNS
 // returns only loopback (e.g. hubhost.local → 127.0.0.1 on the hub itself).

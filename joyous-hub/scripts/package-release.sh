@@ -26,7 +26,7 @@ if [[ "$GOOS_T/$GOARCH_T" != "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]]; then
 fi
 export GOOS="$GOOS_T" GOARCH="$GOARCH_T" JOYOUS_VERSION="$VERSION"
 
-for spec in joyous-hub: inkjoy-bridge:inkjoybridge samsung-bridge:samsungbridge nixplay-bridge:nixplaybridge; do
+for spec in joyous-hub: inkjoy-bridge:inkjoybridge samsung-bridge:samsungbridge nixplay-bridge:nixplaybridge remarkable-bridge:remarkablebridge; do
 	bin="${spec%%:*}"
 	tags="${spec#*:}"
 	echo "==> $name: $bin"

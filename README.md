@@ -8,6 +8,7 @@ Local-first control for e-ink photo frames. Joyous keeps your photo library on y
 | **Seeed XIAO EE02 / GooDisplay ESP32-133C02** e-paper boards | Same as InkJoy, using the custom firmware in [`Firmware/`](Firmware/) |
 | **Samsung E-Paper** (EM32DX) | MDC over TLS plus HTTP pull: wake, push, then sleep again |
 | **Nixplay** | Nixplay's own cloud: Joyous uploads to your Nixplay galleries |
+| **reMarkable Paper Pro** | SSH: Joyous copies the photo onto the tablet's power-off screen (needs rm-print, a separate tablet-side tool, on the tablet) |
 
 ## Install
 
@@ -19,7 +20,7 @@ Download the archive for your platform from the [latest release](https://github.
 
 `SHA256SUMS` in the release lets you check the download.
 
-Joyous is four programs. Run the hub plus the bridges for the frames you have:
+Joyous is five programs. Run the hub plus the bridges for the frames you have:
 
 | Program | Does |
 |---|---|
@@ -27,6 +28,7 @@ Joyous is four programs. Run the hub plus the bridges for the frames you have:
 | `inkjoy-bridge` | InkJoy frames and the custom-firmware boards (also does their Bluetooth setup) |
 | `samsung-bridge` | Samsung E-Paper frames |
 | `nixplay-bridge` | Nixplay |
+| `remarkable-bridge` | reMarkable Paper Pro |
 
 Then open `http://<host>:18080`, and follow [Frame setup](docs/frame-setup.md) to connect each frame.
 
@@ -49,7 +51,7 @@ Each program reads a YAML file from your config folder:
 - **Linux:** `~/.config/Joyous/`
 - **Windows:** `%AppData%\Joyous\`
 
-The files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-config.yaml` and `nixplay-config.yaml`. Commented examples are in [`joyous-hub/`](joyous-hub/) and in every release archive. A missing file means defaults; `-config <path>` points a program at another file.
+The files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-config.yaml`, `nixplay-config.yaml` and `remarkable-config.yaml`. Commented examples are in [`joyous-hub/`](joyous-hub/) and in every release archive. A missing file means defaults; `-config <path>` points a program at another file.
 
 The settings most people need:
 
@@ -60,6 +62,7 @@ The settings most people need:
 | `inkjoy-config.yaml` | `upstream` | InkJoy's cloud broker, relayed to so the InkJoy app keeps working; `""` keeps frames local-only |
 | `samsung-config.yaml` | `discover_subnets` | Your LAN (e.g. `192.168.1.0/24`), searched when SSDP discovery is quiet |
 | `nixplay-config.yaml` | `keychain_account` | Your Nixplay email; store the password with `nixplay-bridge -set-password` |
+| `remarkable-config.yaml` | `ssh_identity` | Optional SSH key for the tablets; by default the bridge user's own keys and agent |
 
 ## Using Joyous
 
@@ -69,7 +72,7 @@ The settings most people need:
   - **Color calibration:** send a colour chart, then save the panel's measured inks.
   - The refresh **Transition** (InkJoy 10" and 28.5").
 - **Overlays:** optional weather and photo-name overlay drawn onto sent photos.
-- **InkJoy** and **Nixplay:** the bridges' own pages, including InkJoy Bluetooth setup.
+- **InkJoy**, **Nixplay** and **reMarkable:** the bridges' own pages, including InkJoy Bluetooth setup and adding reMarkable tablets.
 - **Samsung:** wake and sleep, Wi-Fi MAC for remote wake, polling, inactive hours, battery history.
 
 Each photo is rendered for its frame:
@@ -90,7 +93,7 @@ Requires Go 1.27 and a C/C++ compiler (CGO builds the HEIC decoder and, on macOS
 ```bash
 cd joyous-hub
 make test          # unit tests
-make build-all     # hub + the three bridges
+make build-all     # hub + the four bridges
 ./install.sh       # macOS: build, rsync to a remote Mac, install as launchd services
 ```
 

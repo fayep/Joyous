@@ -26,6 +26,8 @@ func (h *Hub) handleDeviceColorGet(w http.ResponseWriter, r *http.Request, id st
 	switch {
 	case dev.Type == DeviceTypeSamsung:
 		bridgeDefault = pipe.SamsungDisplay[:]
+	case dev.Type == DeviceTypeRemarkable:
+		bridgeDefault = paletteRemarkableDisplay[:]
 	case len(names) == len(paletteInkJoy28Display):
 		// 8-ink panel: the measured 28.5" set (the only 8-ink measurement so
 		// far), not the 10"'s 6.

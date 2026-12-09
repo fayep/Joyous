@@ -81,7 +81,9 @@ function renderColorCal(deviceId){
     '</div>'+
     colorCalRowsHTML(deviceId, palette)+
     '<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem">'+
-      '<button type="button" class="btn btn-sm" onclick="sendColorCalChart(\''+deviceId+'\')">Send calibration image</button>'+
+      // No chart send for the reMarkable: rm-print draws its own (calibration/).
+      (devices.find(d=>d.id===deviceId)?.type==='remarkable'?'':
+      '<button type="button" class="btn btn-sm" onclick="sendColorCalChart(\''+deviceId+'\')">Send calibration image</button>')+
       '<button type="button" class="btn btn-sm btn-primary" onclick="saveColorCal(\''+deviceId+'\')">Save</button>'+
       '<button type="button" class="btn btn-sm" onclick="resetColorCal(\''+deviceId+'\')"'+(usingOverride?'':' disabled')+'>Reset to standard</button>'+
     '</div>'+

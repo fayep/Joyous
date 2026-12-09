@@ -38,7 +38,7 @@ function applyRevisionEvent(data){
   if(data&&data.revision) joyousUIRevision=data.revision;
 }
 
-let devices=[], images=[], activeTab='album', inkjoyBridgeOnline=false, nixplayBridgeOnline=false;
+let devices=[], images=[], activeTab='album', inkjoyBridgeOnline=false, nixplayBridgeOnline=false, remarkableBridgeOnline=false;
 let schedState={}; // deviceId -> {albumId, times:[...], enabled} — in-progress schedule editor state
 
 // joyousSessionId identifies this tab to the hub's event stream (see event_bus.go) — a send
@@ -124,6 +124,21 @@ function applyBridgeStatus(bridges){
   }
   if(nixplayBridgeOnline&&activeTab==='nixplay') loadNixplayBridgeFrame();
   if(nixplayBridgeOnline&&!nixplayWasOnline&&activeTab==='nixplay') loadNixplayBridgeFrame();
+
+  const remarkable=bridges.find(b=>b.id==='remarkable'&&b.online&&b.has_config_ui);
+  const remarkableWasOnline=remarkableBridgeOnline;
+  remarkableBridgeOnline=!!remarkable;
+  const navRM=document.getElementById('nav-remarkable');
+  if(navRM) navRM.style.display=remarkableBridgeOnline?'':'none';
+  if(!remarkableBridgeOnline){
+    const frame=document.getElementById('remarkable-bridge-frame');
+    if(frame){ frame.dataset.loaded=''; frame.removeAttribute('src'); }
+  }
+  if(!remarkableBridgeOnline&&activeTab==='remarkable'){
+    showTab('devices',document.querySelector('nav button'));
+  }
+  if(remarkableBridgeOnline&&activeTab==='remarkable') loadRemarkableBridgeFrame();
+  if(remarkableBridgeOnline&&!remarkableWasOnline&&activeTab==='remarkable') loadRemarkableBridgeFrame();
 }
 
 function loadInkjoyBridgeFrame(){
@@ -140,6 +155,13 @@ function loadNixplayBridgeFrame(){
   frame.dataset.loaded='1';
 }
 
+function loadRemarkableBridgeFrame(){
+  const frame=document.getElementById('remarkable-bridge-frame');
+  if(!frame||frame.dataset.loaded==='1') return;
+  frame.src='/remarkable/';
+  frame.dataset.loaded='1';
+}
+
 function showTab(name,btn){
   activeTab=name;
   document.querySelectorAll('[id^=tab-]').forEach(e=>e.style.display='none');
@@ -149,6 +171,7 @@ function showTab(name,btn){
   stopTabRefresh();
   if(name==='inkjoy'){ loadInkjoyBridgeFrame(); }
   else if(name==='nixplay'){ loadNixplayBridgeFrame(); }
+  else if(name==='remarkable'){ loadRemarkableBridgeFrame(); }
   else if(name==='samsung'){ startTabRefresh(60000, refreshSamsungTab); startSamsungLogPoll(); }
   else if(name==='album') loadImages();
   else if(name==='overlays') loadOverlaysTab();

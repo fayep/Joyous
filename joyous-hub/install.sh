@@ -5,12 +5,14 @@
 #   --with-inkjoy     Also install inkjoy-bridge as a launchd service
 #   --with-samsung    Also install samsung-bridge as a launchd service
 #   --with-nixplay    Also install nixplay-bridge as a launchd service
+#   --with-remarkable Also install remarkable-bridge as a launchd service
 #
 # Examples:
 #   ./install.sh
 #   ./install.sh --with-inkjoy
 #   ./install.sh --with-inkjoy --with-samsung
 #   ./install.sh --with-nixplay
+#   ./install.sh --with-remarkable
 set -euo pipefail
 
 REMOTE=${REMOTE:-hubhost}
@@ -25,10 +27,11 @@ JOYOUS_VERSION=${JOYOUS_VERSION:-0.9.0-$(date -u +%Y%m%d%H%M%S)}
 WITH_INKJOY=0
 WITH_SAMSUNG=0
 WITH_NIXPLAY=0
+WITH_REMARKABLE=0
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
-	sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -41,6 +44,9 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--with-nixplay)
 		WITH_NIXPLAY=1
+		;;
+	--with-remarkable)
+		WITH_REMARKABLE=1
 		;;
 	-h | --help)
 		usage
@@ -83,6 +89,11 @@ if [[ "$WITH_NIXPLAY" == "1" ]]; then
 	bash "$SCRIPT_DIR/scripts/build-binary.sh" "$SCRIPT_DIR/nixplay-bridge" nixplaybridge
 	BINS+=("$SCRIPT_DIR/nixplay-bridge")
 fi
+if [[ "$WITH_REMARKABLE" == "1" ]]; then
+	echo "==> building remarkable-bridge..."
+	bash "$SCRIPT_DIR/scripts/build-binary.sh" "$SCRIPT_DIR/remarkable-bridge" remarkablebridge
+	BINS+=("$SCRIPT_DIR/remarkable-bridge")
+fi
 
 echo "==> syncing to ${REMOTE}:${REMOTE_DIR} ..."
 ssh "$REMOTE" "mkdir -p ${REMOTE_DIR}/bin ${REMOTE_DIR}/src ${REMOTE_DIR}/scripts"
@@ -92,6 +103,7 @@ rsync -av \
 	--exclude inkjoy-bridge \
 	--exclude samsung-bridge \
 	--exclude nixplay-bridge \
+	--exclude remarkable-bridge \
 	--exclude data \
 	--exclude .git \
 	"$SCRIPT_DIR/" \
@@ -119,6 +131,7 @@ ssh "$REMOTE" \
 	WITH_INKJOY="$WITH_INKJOY" \
 	WITH_SAMSUNG="$WITH_SAMSUNG" \
 	WITH_NIXPLAY="$WITH_NIXPLAY" \
+	WITH_REMARKABLE="$WITH_REMARKABLE" \
 	NIXPLAY_ACCOUNT="${NIXPLAY_ACCOUNT:-}" \
 	bash "$REMOTE_DIR/scripts/install-local.sh"
 
@@ -135,4 +148,8 @@ fi
 if [[ "$WITH_NIXPLAY" == "1" ]]; then
 	echo "==> recent nixplay-bridge logs:"
 	ssh "$REMOTE" "tail -n 8 ~/Library/Logs/joyous-nixplay-bridge/stderr.log 2>/dev/null || true"
+fi
+if [[ "$WITH_REMARKABLE" == "1" ]]; then
+	echo "==> recent remarkable-bridge logs:"
+	ssh "$REMOTE" "tail -n 8 ~/Library/Logs/joyous-remarkable-bridge/stderr.log 2>/dev/null || true"
 fi
