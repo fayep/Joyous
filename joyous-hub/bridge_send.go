@@ -183,10 +183,9 @@ func bridgeEncodeInkJoy(
 	colorOverride := protocolRGBToPalette(body.ColorOverride)
 	// 28.5"/H:3: emit a 2160x3060 single-plane 8bpp IJI3 blob (its own scan
 	// transform + color pipeline) instead of the 10" hi/lo .bin. Gated by the
-	// bridge-set flag, not a hardware test here. With an overlay token, composite
-	// the weather/photo-name overlay onto the full-res image before dithering
-	// (mutate-then-dither, like Samsung); the clean photo stays separately cached
-	// because the bridge play cache is keyed by overlay token.
+	// bridge-set flag, not a hardware test here. With an overlay token, the
+	// weather/photo-name overlay is stamped as black/white ink onto the cached,
+	// already-dithered photo (stampOverlayInks), as on every panel.
 	if body.InkJoy28 {
 		if body.OverlayToken != "" {
 			cfg, weather, err := bridgeOverlayContext(ctx, hub, body, portrait)

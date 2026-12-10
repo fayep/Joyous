@@ -52,28 +52,14 @@ func pinOverlayPixels(hi [][]byte, before, after image.Image, display [6][3]floa
 
 func encodeSamsungPNGWithOverlay(photo image.Image, mutate func(image.Image) image.Image, pipe ColorPipeline) ([]byte, error) {
 	indices := StuckiTwoPalette(photo, pipe.SamsungDisplay[:], pipe, false, stuckiOptionsSamsung(pipe))
-	base := renderIndicesToRGB(indices, pipe.SamsungSend[:])
-	if mutate == nil {
-		return encodePNG(base), nil
+	if mutate != nil {
+		// Stamp the overlay as black/white ink only (as on the InkJoys and
+		// reMarkable), so soft text edges can't land on a colour ink.
+		send := pipe.SamsungSend[:]
+		overlaid := mutate(inkjoyIndicesToDisplayRGBA(indices, send))
+		indices = stampOverlayInks(indices, overlaid, send)
 	}
-	composited := imageToRGBA(mutate(base))
-	pinSamsungOverlayPixels(imageToRGBA(base), composited, pipe.SamsungSend)
-	return encodePNG(composited), nil
-}
-
-func pinSamsungOverlayPixels(before, after *image.RGBA, send [6][3]float64) {
-	b := before.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if before.RGBAAt(x, y) == after.RGBAAt(x, y) {
-				continue
-			}
-			c := after.RGBAAt(x, y)
-			idx := nearestColor([3]float64{float64(c.R), float64(c.G), float64(c.B)}, send[:])
-			p := send[idx]
-			after.SetRGBA(x, y, color.RGBA{R: uint8(p[0]), G: uint8(p[1]), B: uint8(p[2]), A: 255})
-		}
-	}
+	return encodePNG(renderIndicesToRGB(indices, pipe.SamsungSend[:])), nil
 }
 
 func rgbaEqual(a, b color.Color) bool {

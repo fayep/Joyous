@@ -146,12 +146,35 @@ func encodeRemarkablePNG(indices [][]byte) []byte {
 }
 
 // encodeRemarkable renders a decoded photo to the Paper Pro PNG. mutate is an
-// optional overlay, as for remarkablePanelImage.
+// optional overlay, drawn on the upright photo as for remarkablePanelImage.
+//
+// The photo is dithered without the overlay, which is then stamped on as
+// black/white ink (stampOverlayInks), as on the InkJoys: drawn before the
+// dither, its pure white text and black outline skewed the pipeline's tone
+// range across the whole photo.
 func encodeRemarkable(img image.Image, meta ImageMeta, colorOverride []PaletteRGB, mutate func(img image.Image, portrait bool) image.Image) ([]byte, error) {
-	panel := remarkablePanelImage(img, meta, mutate)
+	portrait := true
+	panel := remarkablePanelImage(img, meta, func(m image.Image, p bool) image.Image {
+		portrait = p
+		return m
+	})
 	indices, err := remarkableRenderIndices(panel, meta.FlatRGB, remarkablePipeline(meta), colorOverride)
 	if err != nil {
 		return nil, err
+	}
+	if mutate != nil {
+		pal := remarkablePalette(colorOverride)
+		// Draw on the dithered photo upright (landscape is rotated onto the
+		// panel CCW; rotate90 undoes that exactly), then stamp panel-native.
+		var upright image.Image = inkjoyIndicesToDisplayRGBA(indices, pal)
+		if !portrait {
+			upright = rotate90(upright)
+		}
+		overlaid := mutate(upright, portrait)
+		if !portrait {
+			overlaid = rotate90CCW(overlaid)
+		}
+		indices = stampOverlayInks(indices, overlaid, pal)
 	}
 	return encodeRemarkablePNG(indices), nil
 }

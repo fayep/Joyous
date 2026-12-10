@@ -75,12 +75,9 @@ func (s *ImageStore) ServeInkJoy28IJI3(id string, portrait bool, colorOverride [
 }
 
 // ServeInkJoy28IJI3Overlay is ServeInkJoy28IJI3 with a server-side overlay
-// composited onto the full-res 2160x3060 RGB image before dithering
-// (mutate-then-dither, like the Samsung/10" paths). Running the mutate at the
-// panel's native resolution lets the overlay engine's diagonal-based scaling
-// proportion the text/icons to this panel automatically. The unoverlaid photo
-// encode is unaffected and stays separately cached — the bridge keys its play
-// cache by overlay token, so the clean render remains under its own filename.
+// stamped onto the cached dithered grid (see serveInkJoy28IJI3). Running the
+// mutate at the panel's native resolution lets the overlay engine's
+// diagonal-based scaling proportion the text/icons to this panel automatically.
 // The mutate receives the panel-native 2160x3060 image; for a landscape frame
 // that is the photo rotated CCW, so the mutator must rotate its overlay to match.
 func (s *ImageStore) ServeInkJoy28IJI3Overlay(id string, portrait bool, mutate overlayFrameMutator, colorOverride []PaletteRGB, transition string) ([]byte, error) {
