@@ -175,20 +175,28 @@ func (s *remarkableBridgeState) publish() {
 	}
 	list := s.tablets.List()
 	s.mu.Lock()
-	devs := make([]protocol.BridgeDevice, 0, len(list))
+	devs := make([]protocol.BridgeDevice, 0, 2*len(list))
 	for _, t := range list {
-		devs = append(devs, protocol.BridgeDevice{
-			ID:                t.ID,
-			Type:              protocol.KindRemarkable,
-			Name:              t.Name,
-			IP:                t.Host,
-			Connected:         s.online[t.ID],
-			LastSeen:          s.seen[t.ID],
-			Portrait:          true,
-			DisplayCropFormat: remarkableCropPortrait,
-			DisplayWidth:      remarkableW,
-			DisplayHeight:     remarkableH,
-		})
+		// Two targets per tablet (see remarkableTarget): the tablet's own ID
+		// is the power-off screen, so its colour override and history carry
+		// over; the sleep screen shares that override (DeviceRegistry).
+		for _, target := range []struct{ id, label string }{
+			{t.ID, "power off"},
+			{remarkableSleepID(t.ID), "sleep"},
+		} {
+			devs = append(devs, protocol.BridgeDevice{
+				ID:                target.id,
+				Type:              protocol.KindRemarkable,
+				Name:              t.Name + " (" + target.label + ")",
+				IP:                t.Host,
+				Connected:         s.online[t.ID],
+				LastSeen:          s.seen[t.ID],
+				Portrait:          true,
+				DisplayCropFormat: remarkableCropPortrait,
+				DisplayWidth:      remarkableW,
+				DisplayHeight:     remarkableH,
+			})
+		}
 	}
 	s.mu.Unlock()
 	if err := client.PublishDevices(devs); err != nil {
@@ -227,7 +235,8 @@ func handleRemarkableBridgeCommand(ctx context.Context, s *remarkableBridgeState
 }
 
 func deliverRemarkableImage(ctx context.Context, s *remarkableBridgeState, body protocol.SendImageBody, deviceID string) error {
-	t, ok := s.tablets.Get(deviceID)
+	tabletID, screen := remarkableTarget(deviceID)
+	t, ok := s.tablets.Get(tabletID)
 	if !ok {
 		return errUnknownTablet(deviceID)
 	}
@@ -244,7 +253,7 @@ func deliverRemarkableImage(ctx context.Context, s *remarkableBridgeState, body 
 	}
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	err = s.ssh.Deliver(ctx, t.Host, png)
+	err = s.ssh.Deliver(ctx, t.Host, screen, png)
 	s.markSeen(t.ID, err == nil || remarkableReachable(ctx, t.Host))
 	s.publish()
 	return err

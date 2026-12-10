@@ -324,7 +324,7 @@ func TestRemarkableSSHDeliver(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	if err := r.Deliver(context.Background(), "remarkable.lan", []byte("png bytes")); err != nil {
+	if err := r.Deliver(context.Background(), "remarkable.lan", remarkablePowerOffScreen, []byte("png bytes")); err != nil {
 		t.Fatal(err)
 	}
 	if len(cmds) != 2 || cmds[0].name != "scp" || cmds[1].name != "ssh" {
@@ -356,12 +356,73 @@ func TestRemarkableSSHDeliver(t *testing.T) {
 		cmds = append(cmds, recordedCmd{name, args})
 		return []byte("Permission denied (publickey)."), errors.New("exit status 255")
 	}
-	err := r.Deliver(context.Background(), "remarkable.lan", []byte("x"))
+	err := r.Deliver(context.Background(), "remarkable.lan", remarkablePowerOffScreen, []byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "Permission denied") || len(cmds) != 1 {
 		t.Fatalf("err %v after %d commands", err, len(cmds))
 	}
-	if err := r.Deliver(context.Background(), "-oProxyCommand=sh", []byte("x")); err == nil {
+	if err := r.Deliver(context.Background(), "-oProxyCommand=sh", remarkablePowerOffScreen, []byte("x")); err == nil {
 		t.Fatal("delivered to an option-like host")
+	}
+	if err := r.Deliver(context.Background(), "remarkable.lan", "../../etc/passwd", []byte("x")); err == nil {
+		t.Fatal("delivered to an unknown screen name")
+	}
+
+	// The sleep target replaces suspended.png the same way.
+	cmds = nil
+	r.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		cmds = append(cmds, recordedCmd{name, args})
+		return nil, nil
+	}
+	if err := r.Deliver(context.Background(), "remarkable.lan", remarkableSleepScreen, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmds[1].args[len(cmds[1].args)-1]; got != "mv -f '/home/root/.rm-print/screens/suspended.png.part' '/home/root/.rm-print/screens/suspended.png'" {
+		t.Fatalf("sleep ssh %q", got)
+	}
+}
+
+// Each tablet is a power-off target (its own ID) and a sleep target.
+func TestRemarkableTarget(t *testing.T) {
+	for _, c := range []struct{ id, tablet, screen string }{
+		{"remarkable-018a1341", "remarkable-018a1341", remarkablePowerOffScreen},
+		{remarkableSleepID("remarkable-018a1341"), "remarkable-018a1341", remarkableSleepScreen},
+		{"D0CF13EF4080", "D0CF13EF4080", remarkablePowerOffScreen},
+		{"samsung:B0F2F657D5CD-sleep", "samsung:B0F2F657D5CD-sleep", remarkablePowerOffScreen},
+	} {
+		tablet, screen := remarkableTarget(c.id)
+		if tablet != c.tablet || screen != c.screen {
+			t.Errorf("remarkableTarget(%q) = %q, %q", c.id, tablet, screen)
+		}
+	}
+}
+
+// A tablet's two targets share one colour override, stored under the
+// tablet's own ID whichever target it is set through.
+func TestRemarkableTargetsShareColorOverride(t *testing.T) {
+	dir := t.TempDir()
+	reg := NewDeviceRegistry(dir)
+	if err := reg.OwnColorOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	const tablet = "remarkable-018a1341"
+	sleep := remarkableSleepID(tablet)
+	reg.SyncBridgeDevices("remarkable", []protocol.BridgeDevice{
+		{ID: tablet, Type: protocol.KindRemarkable},
+		{ID: sleep, Type: protocol.KindRemarkable},
+	})
+	pal := make([]PaletteRGB, len(paletteRemarkableDisplay))
+	for i := range pal {
+		pal[i] = PaletteRGB{i * 10, i * 20, i * 30}
+	}
+	if ok, err := reg.SetColorOverride(sleep, pal); !ok || err != nil {
+		t.Fatalf("set via sleep target: %v %v", ok, err)
+	}
+	if !slices.Equal(reg.ColorOverride(tablet), pal) || !slices.Equal(reg.ColorOverride(sleep), pal) {
+		t.Fatal("targets don't share the override")
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, colorOverridesFile))
+	if strings.Contains(string(b), sleep) || !strings.Contains(string(b), tablet) {
+		t.Fatalf("override stored as %s", b)
 	}
 }
 

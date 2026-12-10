@@ -42,12 +42,21 @@ func (r *DeviceRegistry) OwnColorOverrides() error {
 	return nil
 }
 
+// colorOverrideKey is where device id's override is stored: a target that
+// shares a panel with another device uses that device's (a reMarkable's sleep
+// screen uses its tablet's, see remarkableTarget), so one panel has one
+// calibration however many ways it can be sent to.
+func colorOverrideKey(id string) string {
+	tabletID, _ := remarkableTarget(id)
+	return tabletID
+}
+
 // ColorOverride is device id's ink palette override, or nil when it follows
 // the standard palette.
 func (r *DeviceRegistry) ColorOverride(id string) []PaletteRGB {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.Clone(r.colorOverrides[id])
+	return slices.Clone(r.colorOverrides[colorOverrideKey(id)])
 }
 
 // SetColorOverride stores (or, if palette is nil, clears) device id's ink
@@ -62,6 +71,7 @@ func (r *DeviceRegistry) SetColorOverride(id string, palette []PaletteRGB) (bool
 	if r.colorOverrides == nil {
 		r.colorOverrides = map[string][]PaletteRGB{}
 	}
+	id = colorOverrideKey(id)
 	prev, had := r.colorOverrides[id]
 	if palette == nil {
 		delete(r.colorOverrides, id)
