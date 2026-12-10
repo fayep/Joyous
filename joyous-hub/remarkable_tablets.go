@@ -26,9 +26,28 @@ import (
 // hostname "remarkable".
 const remarkableDefaultHost = "remarkable.lan"
 
-// remarkableScreenName is the stock image the PNG replaces: the one left on
-// the display while the tablet is powered off.
-const remarkableScreenName = "poweroff.png"
+// Each tablet is two send targets: its own ID shows the photo on the power-off
+// screen (the stock /usr/share/remarkable/poweroff.png), and ID+"-sleep" on
+// the sleep screen (suspended.png; the tablet's "sleep screen" illustrations
+// setting must be off, or its carousel art is drawn over it). rm-print
+// bind-mounts any file in its screens folder over the stock image of that name.
+const (
+	remarkablePowerOffScreen = "poweroff.png"
+	remarkableSleepScreen    = "suspended.png"
+	remarkableSleepSuffix    = "-sleep"
+)
+
+// remarkableSleepID is the sleep-screen target of tablet id.
+func remarkableSleepID(tabletID string) string { return tabletID + remarkableSleepSuffix }
+
+// remarkableTarget splits a send target into its tablet and the screen image
+// it replaces.
+func remarkableTarget(deviceID string) (tabletID, screen string) {
+	if strings.HasPrefix(deviceID, "remarkable-") && strings.HasSuffix(deviceID, remarkableSleepSuffix) {
+		return strings.TrimSuffix(deviceID, remarkableSleepSuffix), remarkableSleepScreen
+	}
+	return deviceID, remarkablePowerOffScreen
+}
 
 // RemarkableTablet is one tablet added on the bridge's page.
 type RemarkableTablet struct {
@@ -265,13 +284,13 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// remarkableCommands are the two commands that replace host's power-off
-// image with the PNG at local: scp it to a .part name (rm-print ignores files
-// not ending .png), then rename it into place in one step, so the tablet
-// never sees a half-copied image.
-func (r *remarkableSSH) commands(host, local string) (scp, ssh []string) {
+// remarkableCommands are the two commands that replace host's screen image
+// (remarkablePowerOffScreen or remarkableSleepScreen) with the PNG at local:
+// scp it to a .part name (rm-print ignores files not ending .png), then rename
+// it into place in one step, so the tablet never sees a half-copied image.
+func (r *remarkableSSH) commands(host, local, screen string) (scp, ssh []string) {
 	dir := r.screensDir()
-	final := path.Join(dir, remarkableScreenName)
+	final := path.Join(dir, screen)
 	part := final + ".part"
 	target := r.user() + "@" + host
 	scp = append(append([]string{"-q"}, r.options()...), "--", local, target+":"+part)
@@ -279,10 +298,14 @@ func (r *remarkableSSH) commands(host, local string) (scp, ssh []string) {
 	return scp, ssh
 }
 
-// Deliver copies png onto host's power-off screen.
-func (r *remarkableSSH) Deliver(ctx context.Context, host string, png []byte) error {
+// Deliver copies png onto host's screen image (remarkablePowerOffScreen or
+// remarkableSleepScreen).
+func (r *remarkableSSH) Deliver(ctx context.Context, host, screen string, png []byte) error {
 	if err := validRemarkableHost(host); err != nil {
 		return err
+	}
+	if screen != remarkablePowerOffScreen && screen != remarkableSleepScreen {
+		return fmt.Errorf("unknown screen %q", screen)
 	}
 	f, err := os.CreateTemp("", "joyous-remarkable-*.png")
 	if err != nil {
@@ -296,7 +319,7 @@ func (r *remarkableSSH) Deliver(ctx context.Context, host string, png []byte) er
 	if err := f.Close(); err != nil {
 		return err
 	}
-	scp, ssh := r.commands(host, f.Name())
+	scp, ssh := r.commands(host, f.Name(), screen)
 	if err := r.exec(ctx, "scp", scp...); err != nil {
 		return err
 	}
