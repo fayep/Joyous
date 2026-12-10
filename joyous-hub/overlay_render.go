@@ -212,11 +212,13 @@ func drawPlainOverlayText(dst *image.RGBA, text string, x, y int, face font.Face
 	d.DrawString(text)
 }
 
+// overlayTextOutlineStep is the black outline's width around bordered overlay
+// text and icons: 2px at every size, so the smaller lines and caption read as
+// strongly as the date (they had 1px below 58px fonts, which looked weak over
+// a busy photo). Our own frames' firmware draws its on-device overlay with the
+// same 2px (kOverlayOutlineStepPx in Firmware/src/panel_tftespi.cpp).
 func overlayTextOutlineStep(fontSize float64) int {
-	if fontSize >= 58 {
-		return 2
-	}
-	return 1
+	return 2
 }
 
 func overlayTextShadowOffset(fontSize float64) (int, int) {
@@ -240,18 +242,21 @@ func drawBorderedOverlayText(dst *image.RGBA, text string, x, y int, face font.F
 		Dot:  fixed.P(x+shadowDX, baseY+shadowDY),
 	}
 	shadow.DrawString(text)
-	offsets := [][2]int{
-		{-step, 0}, {step, 0}, {0, -step}, {0, step},
-		{-step, -step}, {-step, step}, {step, -step}, {step, step},
-	}
-	for _, off := range offsets {
-		d := &font.Drawer{
-			Dst:  dst,
-			Src:  image.NewUniform(overlayBorderedOutline),
-			Face: face,
-			Dot:  fixed.P(x+off[0], baseY+off[1]),
+	// Every offset out to the step, not just the eight at it: a 2px step
+	// over a small font's thin strokes would leave gaps 1px out.
+	for dy := -step; dy <= step; dy++ {
+		for dx := -step; dx <= step; dx++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			d := &font.Drawer{
+				Dst:  dst,
+				Src:  image.NewUniform(overlayBorderedOutline),
+				Face: face,
+				Dot:  fixed.P(x+dx, baseY+dy),
+			}
+			d.DrawString(text)
 		}
-		d.DrawString(text)
 	}
 	drawPlainOverlayText(dst, text, x, y, face, overlayBorderedFill)
 }
