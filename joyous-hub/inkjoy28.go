@@ -288,10 +288,20 @@ func inkjoy28Palette(override []PaletteRGB) [][3]float64 {
 
 // inkjoy28IndicesToDisplayRGBA paints each ink index back to its display colour in pal.
 func inkjoy28IndicesToDisplayRGBA(indices [][]byte, pal [][3]float64) *image.RGBA {
-	out := image.NewRGBA(image.Rect(0, 0, ij28W, ij28H))
-	for y := 0; y < ij28H; y++ {
+	return inkjoyIndicesToDisplayRGBA(indices, pal)
+}
+
+// inkjoyIndicesToDisplayRGBA paints an ink-index grid in its display colours.
+func inkjoyIndicesToDisplayRGBA(indices [][]byte, pal [][3]float64) *image.RGBA {
+	h := len(indices)
+	w := 0
+	if h > 0 {
+		w = len(indices[0])
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
 		row := indices[y]
-		for x := 0; x < ij28W; x++ {
+		for x := 0; x < w; x++ {
 			c := pal[row[x]]
 			o := out.PixOffset(x, y)
 			out.Pix[o] = uint8(c[0])
@@ -303,21 +313,27 @@ func inkjoy28IndicesToDisplayRGBA(indices [][]byte, pal [][3]float64) *image.RGB
 	return out
 }
 
-// inkjoy28StampOverlay lays the overlay's marks onto the dithered photo as
-// black/white ink only. Each pixel keeps its photo ink unless the overlaid colour
-// is nearer to black or white, so the photo dither is never touched and soft
-// text edges / the drop shadow can't snap to a third ink (yellow, orange, ...).
+// inkjoy28StampOverlay is stampOverlayInks on the 28.5" grid.
 func inkjoy28StampOverlay(base [][]byte, overlaid image.Image, pal [][3]float64) [][]byte {
-	const black, white = 0, 1 // palette indices
+	return stampOverlayInks(base, overlaid, pal)
+}
+
+// stampOverlayInks lays the overlay's marks onto a dithered ink-index grid as
+// black/white ink only (palette indices 0 and 1, on both the 10" and 28.5").
+// overlaid is the grid painted in pal (see inkjoyIndicesToDisplayRGBA) with
+// the overlay drawn over it. Each pixel keeps its photo ink unless the
+// overlaid colour is nearer to black or white, so the photo dither is never
+// touched and soft text edges / the drop shadow can't snap to a third ink.
+func stampOverlayInks(base [][]byte, overlaid image.Image, pal [][3]float64) [][]byte {
+	const black, white = 0, 1
 	rgba := asRGBA(overlaid)
 	b := rgba.Bounds()
-	indices := make([][]byte, ij28H)
-	for y := 0; y < ij28H; y++ {
-		indices[y] = make([]byte, ij28W)
-		for x := 0; x < ij28W; x++ {
+	indices := make([][]byte, len(base))
+	for y, row := range base {
+		indices[y] = make([]byte, len(row))
+		for x, photo := range row {
 			o := rgba.PixOffset(b.Min.X+x, b.Min.Y+y)
 			rgb := [3]float64{float64(rgba.Pix[o]), float64(rgba.Pix[o+1]), float64(rgba.Pix[o+2])}
-			photo := base[y][x]
 			candidates := [][3]float64{pal[photo], pal[black], pal[white]}
 			indices[y][x] = [3]byte{photo, black, white}[nearestColor(rgb, candidates)]
 		}

@@ -110,6 +110,14 @@ func main() {
 	} else if len(removed) > 0 {
 		log.Printf("removed %d stored calibration image(s) from the library: %s", len(removed), strings.Join(removed, ", "))
 	}
+	// Overlays are stamped at send time now: drop the per-weather composites
+	// earlier builds cached, and trim each frame's play files.
+	if n, err := imageStore.RemoveOverlayComposites(); err != nil {
+		log.Printf("warn: remove overlay composites: %v", err)
+	} else if n > 0 {
+		log.Printf("removed %d cached overlay composite(s)", n)
+	}
+	inkjoyCache.PruneAllPlays()
 	displayPreview.RestoreFromDisk(devices)
 	samsungStore := NewSamsungStore(*dataDir)
 	samsungBattery := NewSamsungBatteryStore(*dataDir)

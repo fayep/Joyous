@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -396,7 +397,57 @@ func (c *InkJoyCache) SaveExt(mac, name, ext string, data []byte) error {
 		os.Remove(tmpPath)
 		return err
 	}
+	if isPlayCacheFile(name + ext) {
+		c.prunePlays(dir, playCacheKeep)
+	}
 	return nil
+}
+
+// playCacheKeep is how many play files each frame keeps: the newest is what
+// it shows (previews and the current-display lookup read it); a few more
+// cover retries and downloads still in flight. Plays are regenerable (the
+// hub caches the clean render), so nothing older is worth its 2-4 MB.
+const playCacheKeep = 5
+
+// PruneAllPlays applies prunePlays to every frame's directory.
+func (c *InkJoyCache) PruneAllPlays() {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			c.prunePlays(filepath.Join(c.dir, e.Name()), playCacheKeep)
+		}
+	}
+}
+
+// prunePlays deletes all but the newest keep play files (.bin/.png) in dir.
+func (c *InkJoyCache) prunePlays(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type play struct {
+		name string
+		mod  time.Time
+	}
+	var plays []play
+	for _, e := range entries {
+		if e.IsDir() || !isPlayCacheFile(e.Name()) {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			plays = append(plays, play{e.Name(), info.ModTime()})
+		}
+	}
+	if len(plays) <= keep {
+		return
+	}
+	sort.Slice(plays, func(i, j int) bool { return plays[i].mod.After(plays[j].mod) })
+	for _, p := range plays[keep:] {
+		_ = os.Remove(filepath.Join(dir, p.name))
+	}
 }
 
 // ServeHTTP serves a .bin cache entry -- see ServeHTTPExt for the general form.

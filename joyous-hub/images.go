@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -250,9 +251,12 @@ func (s *ImageStore) ServeBinOrientationForDevice(id string, portrait bool, colo
 	meta, _ := s.readMeta(id)
 	// Calibration charts always re-encode so the fixed vertical-sweep wipe is applied.
 	if !meta.FlatRGB && !isProgrammaticInkJoyCalibration(meta.Name) {
-		if bin, err := os.ReadFile(cacheFile); err == nil {
-			s.applyWipeIfConverted(id, bin, transition)
-			return bin, nil
+		if stored, err := os.ReadFile(cacheFile); err == nil {
+			// Renders are stored as 10" IJI3 (LZ4); older raw entries still read.
+			if bin, err := unwrapInkJoy10IJI3(stored); err == nil {
+				s.applyWipeIfConverted(id, bin, transition)
+				return bin, nil
+			}
 		}
 	}
 
@@ -262,9 +266,17 @@ func (s *ImageStore) ServeBinOrientationForDevice(id string, portrait bool, colo
 		return nil, err
 	}
 
-	// Write to cache and enforce size limit.
+	// Write to cache (lossless LZ4 IJI3, about half the raw size) and enforce
+	// the size limit. Native-dims grids aren't the 1600x1200 wire shape the
+	// header would claim, so they stay raw.
+	stored := bin
+	if !nativeDims {
+		if b, err := writeInkJoy10IJI3(bin); err == nil {
+			stored = b
+		}
+	}
 	os.MkdirAll(s.cacheDir(), 0755)
-	os.WriteFile(cacheFile, bin, 0644)
+	writeFileAtomic(cacheFile, stored, 0644)
 	s.evictCache()
 
 	s.applyWipeIfConverted(id, bin, transition)
@@ -310,7 +322,7 @@ func (s *ImageStore) ServeBinOrientationHTTP(w http.ResponseWriter, r *http.Requ
 	var bin []byte
 	var err error
 	if overlayToken != "" {
-		bin, err = os.ReadFile(s.overlayCacheFile(id, overlayToken, portrait))
+		bin, err = s.overlaidBin(id, overlayToken, portrait)
 	} else {
 		bin, err = s.ServeBinOrientation(id, portrait)
 	}
@@ -1112,6 +1124,61 @@ func (s *ImageStore) convertToBinOrientationForDevice(id string, portrait bool, 
 	return encodeInkJoyBinFromRGBA(rgba, flatRGB, s.colorPipelineForMetaOverride(meta, colorOverride), wipe, inkjoyTransition(transition))
 }
 
+// overlaidBin returns the composited 10" .bin for an overlay token: the play
+// file a frame downloaded (<data>/inkjoy/<mac>/<id>~<token>[-p].bin, the
+// newest if several frames got it), else a composite older builds cached in
+// the hub cache. Composites aren't cached here any more (see
+// ServeBinOrientationOverlayForDevice).
+func (s *ImageStore) overlaidBin(id, token string, portrait bool) ([]byte, error) {
+	name := imageBinFilename(id, token, portrait)
+	if strings.ContainsAny(name, `*?[]\/`) {
+		return nil, fmt.Errorf("bad image name %q", name)
+	}
+	matches, _ := filepath.Glob(filepath.Join(s.dir, "inkjoy", "*", name))
+	var newest string
+	var newestMod time.Time
+	for _, m := range matches {
+		if info, err := os.Stat(m); err == nil && info.ModTime().After(newestMod) {
+			newest, newestMod = m, info.ModTime()
+		}
+	}
+	if newest != "" {
+		if b, err := os.ReadFile(newest); err == nil {
+			if bin, err := unwrapInkJoy10IJI3(b); err == nil && len(bin) == frameW*frameH*2 {
+				return bin, nil
+			}
+		}
+	}
+	return os.ReadFile(s.overlayCacheFile(id, token, portrait))
+}
+
+// overlayCompositeName matches the per-overlay composites older builds cached
+// ({id}~{token}.bin...); clean renders are {id}.bin... and 28.5" grids
+// {id}.ij28-...
+var overlayCompositeName = regexp.MustCompile(`^[0-9a-f]{16}~`)
+
+// RemoveOverlayComposites deletes the per-overlay composites older builds kept
+// in the hub cache (one 3.84 MB render per photo x weather), returning how
+// many it removed. Composites are now stamped at send time.
+func (s *ImageStore) RemoveOverlayComposites() (int, error) {
+	entries, err := os.ReadDir(s.cacheDir())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() && overlayCompositeName.MatchString(e.Name()) {
+			if err := os.Remove(filepath.Join(s.cacheDir(), e.Name())); err == nil {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
 func (s *ImageStore) overlayCacheFile(id, token string, portrait bool) string {
 	base := filepath.Join(s.cacheDir(), id+"~"+token+".bin")
 	if portrait {
@@ -1130,38 +1197,62 @@ func (s *ImageStore) ServeBinOrientationOverlay(id string, portrait bool, token 
 // ServeBinOrientationOverlayForDevice is ServeBinOrientationOverlay with an
 // optional per-device ink palette override — see ServeBinOrientationForDevice.
 // nativeDims — see ServeBinOrientationForDevice's own comment.
+//
+// Like the 28.5" (serveInkJoy28IJI3), the overlay doesn't re-dither: it is
+// stamped as black/white ink onto the cached clean render, whose transition
+// plane it keeps, so a new date or weather costs no dither and nothing per
+// overlay is cached here (the bridge's play file is the composited copy).
+// token only names the composite for callers; it isn't a cache key any more.
 func (s *ImageStore) ServeBinOrientationOverlayForDevice(id string, portrait bool, token string, mutate overlayFrameMutator, colorOverride []PaletteRGB, cacheKeySuffix, transition string, nativeDims bool) ([]byte, error) {
 	transition = inkjoyTransition(transition)
-	cacheFile := s.overlayCacheFile(id, token, portrait)
-	if colorOverride != nil && cacheKeySuffix != "" {
-		cacheFile += "~dev-" + sanitizeCacheKey(cacheKeySuffix)
-	}
-	if transition != WipeLuminance {
-		cacheFile += "~wipe-" + sanitizeCacheKey(transition)
-	}
-	if nativeDims {
-		cacheFile += ".native"
-	}
-	if bin, err := os.ReadFile(cacheFile); err == nil {
-		return bin, nil
-	}
 	meta, err := s.readMeta(id)
 	if err != nil {
 		return nil, err
 	}
-	rgba, flatRGB, err := s.prepareInkJoyFrameRGBA(id, portrait, nativeDims)
+	clean, err := s.ServeBinOrientationForDevice(id, portrait, colorOverride, cacheKeySuffix, transition, nativeDims)
+	if err != nil || nativeDims {
+		// Native-dims frames (our clones) draw the overlay on-device, so the
+		// bridge never asks for both; the grid isn't the wire shape anyway.
+		return clean, err
+	}
+	pal := s.colorPipelineForMetaOverride(meta, colorOverride).InkJoyDisplay
+	return stampOverlayOnBin(clean, pal[:], meta.FlatRGB, mutate)
+}
+
+// stampOverlayOnBin draws mutate's overlay onto a 10"-layout .bin (any w x h
+// with w*h*2 bytes is taken as the 1600x1200 wire shape) as black/white ink,
+// keeping every other pixel's ink and every pixel's transition byte.
+func stampOverlayOnBin(bin []byte, pal [][3]float64, flatRGB bool, mutate overlayFrameMutator) ([]byte, error) {
+	if len(bin) != frameW*frameH*2 {
+		return nil, fmt.Errorf("overlay: .bin is %d bytes, want %d", len(bin), frameW*frameH*2)
+	}
+	hi, lo := FromBin(bin, frameW, frameH)
+	idx := make([][]byte, len(hi))
+	for y, row := range hi {
+		idx[y] = make([]byte, len(row))
+		for x, hb := range row {
+			i, ok := hiByteToIdx[hb]
+			if !ok {
+				i = 1 // unknown code shows as white (renderHiToImage uses 0; either is a guess)
+			}
+			idx[y][x] = byte(i)
+		}
+	}
+	overlaid, err := mutate(inkjoyIndicesToDisplayRGBA(idx, pal), flatRGB)
 	if err != nil {
 		return nil, err
 	}
-	wipe := flatCalibrationWipeGrid(meta.Name)
-	bin, err := encodeInkJoyBinWithOverlay(rgba, flatRGB, s.colorPipelineForMetaOverride(meta, colorOverride), wipe, transition, mutate)
-	if err != nil {
-		return nil, err
+	stamped := stampOverlayInks(idx, overlaid, pal)
+	out := ToBin(indicesToHi(stamped), lo)
+	// Keep unknown hi codes byte-exact where the overlay left them alone.
+	for y, row := range hi {
+		for x, hb := range row {
+			if _, ok := hiByteToIdx[hb]; !ok && stamped[y][x] == idx[y][x] {
+				out[((frameH-1-y)*frameW+x)*2] = hb
+			}
+		}
 	}
-	os.MkdirAll(s.cacheDir(), 0755)
-	os.WriteFile(cacheFile, bin, 0644)
-	s.evictCache()
-	return bin, nil
+	return out, nil
 }
 
 func (s *ImageStore) prepareInkJoyFrameRGBA(id string, portrait bool, nativeDims bool) (image.Image, bool, error) {
@@ -1240,7 +1331,7 @@ func (s *ImageStore) framePreviewJPEG(id string, portrait bool, overlayToken str
 	var bin []byte
 	var err error
 	if overlayToken != "" {
-		bin, err = os.ReadFile(s.overlayCacheFile(id, overlayToken, portrait))
+		bin, err = s.overlaidBin(id, overlayToken, portrait)
 	} else {
 		bin, err = s.ServeBinOrientation(id, portrait)
 	}
