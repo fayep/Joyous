@@ -13,3 +13,15 @@ func TestDefaultAllowListsPassWaveformUpdates(t *testing.T) {
 		t.Error("wf_update must not be intercepted")
 	}
 }
+
+func TestDefaultAllowListsPassPubkeyQuery(t *testing.T) {
+	if !DefaultDownstreamAllow().Allows("device_pubkey_query") {
+		t.Error("cloud device_pubkey_query must reach the frame")
+	}
+	if !DefaultUpstreamAllow().Allows("device_pubkey_ack") {
+		t.Error("frame device_pubkey_ack must reach the cloud")
+	}
+	if DefaultIntercept().Allows("device_pubkey_query") {
+		t.Error("device_pubkey_query must not be intercepted")
+	}
+}

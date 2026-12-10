@@ -66,18 +66,22 @@ func (a AllowList) Allows(action string) bool {
 // DefaultUpstreamAllowCSV is the default frame→broker (upstream) allow list.
 // "sleep" (not "shutdown" — an earlier guess that a 2026-07 capture proved
 // wrong; see research/firmware-notes.md) is the real frame→broker power-off
-// action name. wf_update_ack answers the cloud's waveform push (see
-// DefaultDownstreamAllowCSV).
+// action name. wf_update_ack answers the cloud's waveform push and
+// device_pubkey_ack its hardware-key query (see DefaultDownstreamAllowCSV).
 func DefaultUpstreamAllowCSV() string {
-	return "login,heart,play_ack,display_start,display_done,fpga_ota_ack,sleep,image_refresh_ack,ota_ack,wifi_sleep_ack,mqtt_config_ack,wf_update_ack"
+	return "login,heart,play_ack,display_start,display_done,fpga_ota_ack,sleep,image_refresh_ack,ota_ack,wifi_sleep_ack,mqtt_config_ack,wf_update_ack,device_pubkey_ack"
 }
 
 // DefaultDownstreamAllowCSV is the default broker→frame passthrough list.
 // wf_update delivers the panel waveform file (/spiffs/epd.wf, which the
 // frame downloads over HTTPS and streams to the FPGA); it is passed through
 // so frames can gain waveforms, e.g. more inks, from the vendor.
+// device_pubkey_query asks a frame (ij_epd 1.5.3+) for the public half of its
+// eFuse ECDSA key; the frame answers device_pubkey_ack with it (alg
+// ecdsa-p256-sha256, source efuse_ecdsa). The key is burned at first boot of
+// that firmware whatever we relay, so passing the query burns nothing.
 func DefaultDownstreamAllowCSV() string {
-	return "login_ack,heart_ack,play,device_config,shutdown_ack,image_refresh_ack,wifi_sleep,wf_update"
+	return "login_ack,heart_ack,play,device_config,shutdown_ack,image_refresh_ack,wifi_sleep,wf_update,device_pubkey_query"
 }
 
 // DefaultInterceptCSV is the default broker→frame intercept list (bridge handles locally).

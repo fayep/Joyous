@@ -151,8 +151,11 @@ func (h *Hub) saveDisplayPreviewFromBin(mac string, bin []byte) error {
 	if dev, ok := h.devices.Get(inkjoyID(mac)); ok {
 		portrait = dev.Portrait
 	}
+	bin, err := unwrapInkJoy10IJI3(bin)
+	if err != nil {
+		return err
+	}
 	var jpeg []byte
-	var err error
 	if isIJI3(bin) {
 		jpeg, err = iji3PreviewJPEG(bin, portrait)
 	} else {

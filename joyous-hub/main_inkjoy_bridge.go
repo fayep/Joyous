@@ -442,6 +442,10 @@ func bridgeDeliverInkJoyImage(
 			return fmt.Errorf("encode png: %w", err)
 		}
 		ext, cacheBytes, hash = ".png", png, ContentHash(bin)
+	} else if !body.InkJoy28 {
+		if cacheBytes, err = inkjoyBinPlayBytes(dev.HardwareModel, dev.Firmware, bin); err != nil {
+			return fmt.Errorf("encode iji3: %w", err)
+		}
 	}
 
 	saveCache := cache.SaveExt

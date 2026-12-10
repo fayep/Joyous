@@ -8,6 +8,8 @@ import (
 	"image/jpeg"
 
 	"github.com/pierrec/lz4/v4"
+
+	"joyous-hub/inkjoybridge"
 )
 
 // IJI3 is the InkJoy playback container: a 16-byte header ("IJI3" + W(BE u16)
@@ -16,14 +18,91 @@ import (
 // 28.5" in it (2160x3060 8bpp, flags 0x0005) — the same format
 // writeInkJoy28IJI3 produces — and other panels may get it too, so a relayed
 // play is checked by its header, not by one panel's byte count.
+//
+// The pixel-size flags (ij_epd 1.5.3's header parser): 8bpp gives a raw size
+// of W*H, 16bpp W*H*2, neither W/2*H (4-bit), both is invalid. The play path
+// takes only LZ4 with 8 or 16bpp. From 1.5.3 the 10" accepts its raw hi/lo
+// .bin wrapped this way (1600x1200, 16bpp), which is all writeInkJoy10IJI3
+// does: the pixels are unchanged.
 const (
 	iji3HeaderLen = 16
 	iji3FlagLZ4   = 0x0001
 	iji3Flag8bpp  = 0x0004
+	iji3Flag16bpp = 0x0008
 	iji3MaxRaw    = 64 << 20
 )
 
 func isIJI3(b []byte) bool { return len(b) >= 4 && string(b[:4]) == "IJI3" }
+
+// writeIJI3 wraps raw in the IJI3 container, LZ4-block compressed, with the
+// CRC over the uncompressed bytes. flags must include iji3FlagLZ4.
+func writeIJI3(w, h int, flags uint16, raw []byte) ([]byte, error) {
+	crc := crc16CCITT(raw)
+	comp := make([]byte, lz4.CompressBlockBound(len(raw)))
+	n, err := lz4.CompressBlockHC(raw, comp, lz4.Level9, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("iji3: lz4 compress: %w", err)
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("iji3: lz4 block incompressible (%d bytes)", len(raw))
+	}
+	out := make([]byte, iji3HeaderLen+n)
+	copy(out[0:4], "IJI3")
+	binary.BigEndian.PutUint16(out[4:6], uint16(w))
+	binary.BigEndian.PutUint16(out[6:8], uint16(h))
+	binary.LittleEndian.PutUint32(out[8:12], uint32(len(raw)))
+	binary.LittleEndian.PutUint16(out[12:14], crc)
+	binary.LittleEndian.PutUint16(out[14:16], flags)
+	copy(out[iji3HeaderLen:], comp[:n])
+	return out, nil
+}
+
+// writeInkJoy10IJI3 wraps a 10" raw .bin (1600x1200, 2 bytes per pixel) as an
+// IJI3 play for firmware that takes it (inkjoybridge.InkJoy10TakesIJI3).
+func writeInkJoy10IJI3(bin []byte) ([]byte, error) {
+	if len(bin) != frameW*frameH*2 {
+		return nil, fmt.Errorf("iji3: 10\" .bin is %d bytes, want %d", len(bin), frameW*frameH*2)
+	}
+	return writeIJI3(frameW, frameH, iji3FlagLZ4|iji3Flag16bpp, bin)
+}
+
+// inkjoyBinPlayBytes is what a frame downloads for a 10"-layout .bin: wrapped
+// as IJI3 when its firmware takes that (the frame recognises the magic itself,
+// so the play payload doesn't change), else the raw .bin.
+func inkjoyBinPlayBytes(hardwareModel int, firmware string, bin []byte) ([]byte, error) {
+	if !inkjoybridge.InkJoy10TakesIJI3(hardwareModel, firmware) {
+		return bin, nil
+	}
+	return writeInkJoy10IJI3(bin)
+}
+
+// isInkJoy10IJI3 reports whether b's header is a wrapped 10" .bin
+// (1600x1200 16bpp), judged from the header alone.
+func isInkJoy10IJI3(b []byte) bool {
+	if !isIJI3(b) || len(b) < iji3HeaderLen {
+		return false
+	}
+	return int(binary.BigEndian.Uint16(b[4:6])) == frameW &&
+		int(binary.BigEndian.Uint16(b[6:8])) == frameH &&
+		binary.LittleEndian.Uint16(b[14:16])&iji3Flag16bpp != 0
+}
+
+// unwrapInkJoy10IJI3 returns the raw .bin inside a wrapped 10" IJI3, so the
+// .bin readers (previews, transitions) work on either form; anything else is
+// returned unchanged.
+func unwrapInkJoy10IJI3(b []byte) ([]byte, error) {
+	if !isInkJoy10IJI3(b) {
+		return b, nil
+	}
+	_, _, _, raw, err := parseIJI3(b)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != frameW*frameH*2 {
+		return nil, fmt.Errorf("iji3: 10\" plane is %d bytes, want %d", len(raw), frameW*frameH*2)
+	}
+	return raw, nil
+}
 
 // parseIJI3 validates an IJI3 container (header, decompression, CRC over the
 // uncompressed plane) and returns its geometry, flags and raw plane.
@@ -136,6 +215,10 @@ func unpackInkJoy28PlaneBytes(plane []byte) [][]byte {
 //   - 28.5" IJI3: the upper 5 bits of each pixel byte (byte & 0xF8), upright
 //     panel-native 2160x3060.
 func playBinWipe(bin []byte) (*image.Gray, error) {
+	bin, err := unwrapInkJoy10IJI3(bin)
+	if err != nil {
+		return nil, err
+	}
 	if isIJI3(bin) {
 		w, h, flags, raw, err := parseIJI3(bin)
 		if err != nil {

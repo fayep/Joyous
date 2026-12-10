@@ -874,7 +874,36 @@ func (r *DeviceRegistry) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(r.dir, "devices.json"), b, 0644)
+	return writeFileAtomic(filepath.Join(r.dir, "devices.json"), b, 0644)
+}
+
+// writeFileAtomic replaces path with data via a temp file in the same
+// directory and a rename, so a process killed mid-save (a deploy's restart
+// did, leaving a 0-byte devices.json) leaves the old file, never a truncated
+// one. Each call has its own temp file, so concurrent saves can't interleave.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, perm)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // Load restores the registry from {dir}/devices.json (if it exists).

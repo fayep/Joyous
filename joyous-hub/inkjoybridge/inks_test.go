@@ -44,3 +44,26 @@ func TestPanelInkCountFirmwareGate(t *testing.T) {
 		}
 	}
 }
+
+// The 10" takes IJI3 plays from 1.5.3, in both Firmware forms; other models,
+// older and unknown firmware get the raw .bin.
+func TestInkJoy10TakesIJI3(t *testing.T) {
+	for _, c := range []struct {
+		model    int
+		firmware string
+		want     bool
+	}{
+		{HardwareModelInkJoy10, "1.5.3", true},
+		{HardwareModelInkJoy10, "1.10.0", true},
+		{HardwareModelInkJoy10, "M H:2 F:1.5.3 B:V1.1", true},
+		{HardwareModelInkJoy10, "1.5.2", false},
+		{HardwareModelInkJoy10, "M H:2 F:1.1.0", false},
+		{HardwareModelInkJoy10, "", false},
+		{HardwareModelInkJoy28, "1.5.3", false},
+		{9, "1.5.3", false},
+	} {
+		if got := InkJoy10TakesIJI3(c.model, c.firmware); got != c.want {
+			t.Errorf("InkJoy10TakesIJI3(%d, %q) = %v, want %v", c.model, c.firmware, got, c.want)
+		}
+	}
+}
