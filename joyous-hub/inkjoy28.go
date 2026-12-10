@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/pierrec/lz4/v4"
 )
 
 // InkJoy 28.5" (H:3) encoder — produces an IJI3 RAW8|LZ4 playback container
@@ -419,25 +417,7 @@ func inkjoy28OverrideKey(o []PaletteRGB) string {
 // CRC is CRC-16/CCITT-FALSE over the uncompressed pixels (the frame validates it
 // after LZ4-decompressing — see FUN_ram_4202718a / FUN_ram_42025cbe).
 func writeInkJoy28IJI3(raw []byte) ([]byte, error) {
-	crc := crc16CCITT(raw)
-	comp := make([]byte, lz4.CompressBlockBound(len(raw)))
-	n, err := lz4.CompressBlockHC(raw, comp, lz4.Level9, nil, nil)
-	if err != nil {
-		return nil, fmt.Errorf("inkjoy28: lz4 compress: %w", err)
-	}
-	if n == 0 {
-		return nil, fmt.Errorf("inkjoy28: lz4 block incompressible (%d bytes)", len(raw))
-	}
-	comp = comp[:n]
-	out := make([]byte, 16+len(comp))
-	copy(out[0:4], "IJI3")
-	binary.BigEndian.PutUint16(out[4:6], ij28W)
-	binary.BigEndian.PutUint16(out[6:8], ij28H)
-	binary.LittleEndian.PutUint32(out[8:12], uint32(len(raw)))
-	binary.LittleEndian.PutUint16(out[12:14], crc)
-	binary.LittleEndian.PutUint16(out[14:16], 0x0005)
-	copy(out[16:], comp)
-	return out, nil
+	return writeIJI3(ij28W, ij28H, iji3FlagLZ4|iji3Flag8bpp, raw)
 }
 
 // crc16CCITT is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, no reflection,

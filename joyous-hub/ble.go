@@ -59,7 +59,7 @@ func ScanBLEFrames(timeout time.Duration) ([]BLEFrame, error) {
 	bleState.Unlock()
 
 	var mu sync.Mutex
-	var frames []BLEFrame
+	frames := []BLEFrame{} // JSON [] when nothing answers, not null
 	seen := map[string]bool{}
 
 	// Stop scan after timeout.

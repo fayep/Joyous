@@ -279,7 +279,7 @@ async function startBLEScan(){
   btn.disabled=true; st.textContent='Scanning…'; res.innerHTML='';
   try{
     const r=await fetch('/inkjoy/api/ble/scan',{method:'POST'});
-    bleScanResults=await r.json();
+    bleScanResults=(await r.json())||[];
     if(!bleScanResults.length){ st.textContent='No frames found nearby.'; return; }
     st.textContent=bleScanResults.length+' frame(s) found:';
     res.innerHTML=bleScanResults.map((f,i)=>'<div class="frame-list-item" style="background:#f0f7ff" onclick="openAdoptIdx('+i+')"><div class="dot offline"></div><span>'+f.name+'</span><button class="btn btn-sm btn-primary" style="margin-left:auto;font-size:.75rem" onclick="event.stopPropagation();openAdoptIdx('+i+')">Adopt</button></div>').join('');

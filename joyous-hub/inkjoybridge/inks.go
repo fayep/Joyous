@@ -33,6 +33,22 @@ func PanelInkCount(hardwareModel int, firmware string) int {
 	return inks
 }
 
+// inkjoy10IJI3MinFirmware is the first 10" firmware whose play download
+// decodes IJI3 (LZ4, 16bpp, CRC-16/CCITT): ij_epd 1.5.3, Ghidra-checked and
+// confirmed live on 9 Dec 2026. Earlier firmware takes only the raw
+// 3,840,000-byte .bin.
+const inkjoy10IJI3MinFirmware = "1.5.3"
+
+// InkJoy10TakesIJI3 reports whether a frame is a 10" (H:2) on firmware that
+// accepts its .bin wrapped as IJI3 (about half the download). firmware is the
+// device's Firmware field, as for PanelInkCount; unknown firmware gets the raw
+// .bin every version takes.
+func InkJoy10TakesIJI3(hardwareModel int, firmware string) bool {
+	fw := FirmwareVersion(firmware)
+	return hardwareModel == HardwareModelInkJoy10 && fw != "" &&
+		compareDotted(fw, inkjoy10IJI3MinFirmware) >= 0
+}
+
 // FirmwareVersion extracts the dotted firmware version from a login ver
 // string's F: field, or returns s itself when it is already a bare version.
 func FirmwareVersion(s string) string {

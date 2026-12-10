@@ -168,6 +168,10 @@ func (h *Hub) fetchDisplayPreview(mac, binURL string) {
 		log.Printf("[%s] display preview read: %v", mac, err)
 		return
 	}
+	if bin, err = unwrapInkJoy10IJI3(bin); err != nil {
+		log.Printf("[%s] display preview decode: %v", mac, err)
+		return
+	}
 	portrait := false
 	if dev, ok := h.devices.Get(inkjoyID(mac)); ok {
 		portrait = dev.Portrait
@@ -192,10 +196,11 @@ func (h *Hub) handleDeviceDisplayPreview(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	// An IJI3 play newer than the saved preview (e.g. a Joyous send to the
-	// 28.5") is previewed straight from the played file.
+	// 28.5") is previewed straight from the played file. A wrapped 10" .bin
+	// is previewed like the raw .bin it carries.
 	if h.inkjoy != nil {
 		if path, sentAt, ok := h.inkjoy.latestBinPath(dev.MAC); ok && !h.displayPreview.ModTime(dev.MAC).After(sentAt) {
-			if bin, err := os.ReadFile(path); err == nil && isIJI3(bin) {
+			if bin, err := os.ReadFile(path); err == nil && isIJI3(bin) && !isInkJoy10IJI3(bin) {
 				jpeg, err := iji3PreviewJPEG(bin, dev.Portrait)
 				if err == nil {
 					w.Header().Set("Content-Type", "image/jpeg")
@@ -210,7 +215,8 @@ func (h *Hub) handleDeviceDisplayPreview(w http.ResponseWriter, r *http.Request,
 	h.displayPreview.ServeHTTP(w, r, dev.MAC)
 }
 
-// latestPlayIsIJI3 reports whether mac's newest cached play is an IJI3.
+// latestPlayIsIJI3 reports whether mac's newest cached play is an IJI3 that
+// isn't a wrapped 10" .bin (those are previewed like the raw .bin).
 func (h *Hub) latestPlayIsIJI3(mac string) bool {
 	path, _, ok := h.inkjoy.latestBinPath(mac)
 	if !ok {
@@ -221,7 +227,7 @@ func (h *Hub) latestPlayIsIJI3(mac string) bool {
 		return false
 	}
 	defer f.Close()
-	head := make([]byte, 4)
-	n, _ := f.Read(head)
-	return isIJI3(head[:n])
+	head := make([]byte, iji3HeaderLen)
+	n, _ := io.ReadFull(f, head)
+	return isIJI3(head[:n]) && !isInkJoy10IJI3(head[:n])
 }
