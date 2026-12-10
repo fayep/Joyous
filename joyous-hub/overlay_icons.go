@@ -122,14 +122,28 @@ func drawOverlayRainIcon(dst *image.RGBA, x, y, width, fontPx int, col color.Col
 		top = y + (fontPx-iconH)/4
 	}
 	if bordered {
-		drawBorderedRainIcon(dst, x, top, width)
+		drawBorderedRainIcon(dst, x, top, width, fontPx)
 		return
 	}
 	drawRainCloudIcon(dst, x, top, width, col, rainCloudStrokeWidth)
 }
 
-func drawBorderedRainIcon(dst *image.RGBA, x, y, width int) {
-	drawRainCloudIcon(dst, x+1, y+1, width, overlayBorderedShadow, rainCloudStrokeWidth)
-	drawRainCloudIcon(dst, x, y, width, overlayBorderedOutline, rainCloudStrokeWidthBorder)
+// drawBorderedRainIcon outlines the icon like drawBorderedOverlayText outlines
+// text: black copies offset by up to the text's outline step under the white
+// icon, so it gets the same solid ring. (A wider
+// black stroke under the white one left about 1.5px of soft edge, which
+// stamping to black/white ink mostly dropped.)
+func drawBorderedRainIcon(dst *image.RGBA, x, y, width, fontPx int) {
+	// Every offset out to the step, not just the eight at it: the rain
+	// strokes are thin enough that a 2px step would leave gaps at their tips.
+	step := overlayTextOutlineStep(float64(fontPx))
+	outline := renderRainCloudSVG(width, overlayBorderedOutline, rainCloudStrokeWidth)
+	for dy := -step; dy <= step; dy++ {
+		for dx := -step; dx <= step; dx++ {
+			if dx != 0 || dy != 0 {
+				blitRainCloudIcon(dst, outline, x+dx, y+dy)
+			}
+		}
+	}
 	drawRainCloudIcon(dst, x, y, width, overlayBorderedFill, rainCloudStrokeWidth)
 }
