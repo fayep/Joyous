@@ -98,6 +98,13 @@ const stuckiAntiRunRadius = 3
 // forcing created teal/peach vitiligo regions with sharp borders.
 const stuckiMaxMonoRun = 3
 
+// stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
+// is the Gaussian sigma (px) of the local mean it measures detail against.
+const (
+	stuckiColorDetail      = 1.2
+	stuckiColorDetailSigma = 1.2
+)
+
 const (
 	stuckiEdgeSoft = 6.0  // below: full error diffusion (face soft gradients live here)
 	stuckiEdgeHard = 28.0 // above: minimum transfer across the edge
@@ -119,6 +126,19 @@ type stuckiOptions struct {
 	// SkipGreenOnSkin drops green ink on remapped face pixels (ray affinity).
 	// Green is the panel's mid-grey crutch; on skin it reads as sage dust.
 	SkipGreenOnSkin bool
+	// ColorDetail (0 = off) is colour edge-enhanced error diffusion: the ink
+	// is chosen for value + ColorDetail*(pixel - local mean), so a leaf that is
+	// yellower or darker than its surroundings leans to the contrasting ink,
+	// while the diffused error still uses the unboosted value (mean tone and
+	// colour balance are unchanged). Fades out on skin with PeachFloyd.
+	ColorDetail float64
+	// ColorEdges makes EdgePreserve measure colour distance between pixels
+	// rather than luminance only, so hue edges (yellow leaf on brown) stop
+	// leaking error across them too.
+	ColorEdges bool
+	// detailSrc is the image ColorDetail measures detail on: the pipeline
+	// output before pre-dither noise (so the noise isn't amplified).
+	detailSrc image.Image
 }
 
 type ditherKernel int
@@ -160,6 +180,8 @@ func stuckiOptionsPeachFloyd(pipe ColorPipeline) stuckiOptions {
 		ThresholdMod: stuckiThresholdModStrength,
 		AntiRunBias:  stuckiAntiRunBias,
 		PeachFloyd:   true,
+		ColorDetail:  stuckiColorDetail,
+		ColorEdges:   true,
 	}
 }
 
@@ -828,6 +850,27 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 	})
 
+	// Detail and colour edges are measured before pre-dither noise, so the
+	// noise is neither amplified nor read as hue edges on skin.
+	var clean *image.RGBA
+	if opts.ColorDetail > 0 || (opts.ColorEdges && lum != nil) {
+		clean = src
+		if ds := opts.detailSrc; ds != nil && ds.Bounds().Size() == b.Size() {
+			clean = asRGBA(ds)
+		}
+	}
+	var detail [][][3]float64
+	if opts.ColorDetail > 0 {
+		detail = colorDetailGrid(clean, stuckiColorDetailSigma)
+	}
+	var edgeRGB [][][3]float64
+	if opts.ColorEdges && lum != nil {
+		edgeRGB = srcRGB
+		if clean != src {
+			edgeRGB = rgbGrid(clean)
+		}
+	}
+
 	out := make([][]byte, h)
 	for y := range h {
 		out[y] = make([]byte, w)
@@ -866,9 +909,15 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				// 3–5 stop range; banning it made abrupt 3-ink islands.
 				pal = palNoGreen
 			}
-			idx := nearestColorThresholdModPeach(rgb, srcPx, peachW[y][x], pal, x, y, thrMod, out, rtl, antiRun, peachScale)
+			pick := rgb
+			if detail != nil {
+				k := opts.ColorDetail * peachScale
+				d := detail[y][x]
+				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
+			}
+			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], pal, x, y, thrMod, out, rtl, antiRun, peachScale)
 			out[y][x] = byte(idx)
-			stuckiSpreadError(buf, lum, h, w, by, x+2, x, y,
+			stuckiSpreadError(buf, lum, edgeRGB, h, w, by, x+2, x, y,
 				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2],
 				rtl, edge, fsMix)
 		}
@@ -888,7 +937,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 // stuckiSpreadError distributes quantization error. fsMix in [0,1] lerps Stucki taps
 // toward Floyd–Steinberg (same serpentine polarity). Edge preserve scales with the
 // Stucki share (FS path ignores it via caller passing edge*(1-fsMix)).
-func stuckiSpreadError(buf [][]float64, lum [][]float64, h, w, by, xc, cx, cy int, er, eg, eb float64, rtl bool, edgePreserve, fsMix float64) {
+func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64, h, w, by, xc, cx, cy int, er, eg, eb float64, rtl bool, edgePreserve, fsMix float64) {
 	if fsMix < 0 {
 		fsMix = 0
 	}
@@ -911,7 +960,11 @@ func stuckiSpreadError(buf [][]float64, lum [][]float64, h, w, by, xc, cx, cy in
 		if lum != nil && edgePreserve > 0 {
 			nx, ny := rx-2, ry-2
 			if nx >= 0 && nx < w && ny >= 0 && ny < h {
-				wt *= stuckiEdgeAttenuation(centerLum, lum[ny][nx], edgePreserve)
+				if edgeRGB != nil {
+					wt *= stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(edgeRGB[cy][cx], edgeRGB[ny][nx], centerLum, lum[ny][nx]), edgePreserve)
+				} else {
+					wt *= stuckiEdgeAttenuation(centerLum, lum[ny][nx], edgePreserve)
+				}
 			}
 		}
 		base := rx * 3
@@ -984,10 +1037,26 @@ func asRGBA(img image.Image) *image.RGBA {
 // stuckiEdgeAttenuation scales error diffusion across an edge. Smooth neighbors
 // get full transfer; hard edges (lightning, cloud boundary) get much less.
 func stuckiEdgeAttenuation(lumA, lumB, preserve float64) float64 {
+	return stuckiEdgeAttenuationDiff(math.Abs(lumA-lumB), preserve)
+}
+
+// stuckiColorEdgeDiff is the edge strength between two source pixels on the
+// luminance scale: RGB distance / sqrt(3) equals the luminance step for a grey
+// change, and also registers equal-luminance hue changes. Never less than the
+// luminance step itself.
+func stuckiColorEdgeDiff(a, b [3]float64, lumA, lumB float64) float64 {
+	dr, dg, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
+	d := math.Sqrt((dr*dr + dg*dg + db*db) / 3)
+	if l := math.Abs(lumA - lumB); l > d {
+		return l
+	}
+	return d
+}
+
+func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
 	if preserve <= 0 {
 		return 1
 	}
-	diff := math.Abs(lumA - lumB)
 	if diff <= stuckiEdgeSoft {
 		return 1
 	}
@@ -1048,6 +1117,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	if fitDR && !flatRGB {
 		// DR-fitted highlights sit at panel white's L*; see adaptToPanelNeutral.
 		src = adaptToPanelNeutral(src, displayPalette)
+	}
+	if flatRGB {
+		opts.ColorDetail = 0
+	} else {
+		opts.detailSrc = src
 	}
 	if opts.PreDither && !flatRGB {
 		noise := stuckiPreDitherNoise
@@ -2071,4 +2145,80 @@ func encodePNG(img image.Image) []byte {
 	var buf bytes.Buffer
 	png.Encode(&buf, img)
 	return buf.Bytes()
+}
+
+// colorDetailGrid returns pixel - GaussianBlur(pixel, sigma) per RGB channel:
+// the fine detail ColorDetail amplifies at ink selection.
+func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	r := int(math.Ceil(sigma * 3))
+	k := make([]float64, 2*r+1)
+	sum := 0.0
+	for i := range k {
+		d := float64(i - r)
+		k[i] = math.Exp(-d * d / (2 * sigma * sigma))
+		sum += k[i]
+	}
+	for i := range k {
+		k[i] /= sum
+	}
+	px := make([][3]float64, w*h)
+	for y := range h {
+		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
+		for x := range w {
+			px[y*w+x] = [3]float64{float64(row[x*4]), float64(row[x*4+1]), float64(row[x*4+2])}
+		}
+	}
+	clampI := func(v, n int) int {
+		if v < 0 {
+			return 0
+		}
+		if v >= n {
+			return n - 1
+		}
+		return v
+	}
+	tmp := make([][3]float64, w*h)
+	for y := range h {
+		for x := range w {
+			var acc [3]float64
+			for i, kv := range k {
+				p := px[y*w+clampI(x+i-r, w)]
+				acc[0] += kv * p[0]
+				acc[1] += kv * p[1]
+				acc[2] += kv * p[2]
+			}
+			tmp[y*w+x] = acc
+		}
+	}
+	out := make([][][3]float64, h)
+	for y := range h {
+		out[y] = make([][3]float64, w)
+		for x := range w {
+			var acc [3]float64
+			for i, kv := range k {
+				p := tmp[clampI(y+i-r, h)*w+x]
+				acc[0] += kv * p[0]
+				acc[1] += kv * p[1]
+				acc[2] += kv * p[2]
+			}
+			c := px[y*w+x]
+			out[y][x] = [3]float64{c[0] - acc[0], c[1] - acc[1], c[2] - acc[2]}
+		}
+	}
+	return out
+}
+
+func rgbGrid(img *image.RGBA) [][][3]float64 {
+	b := img.Bounds()
+	out := make([][][3]float64, b.Dy())
+	for y := range out {
+		row := img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):]
+		out[y] = make([][3]float64, b.Dx())
+		for x := range out[y] {
+			out[y][x] = [3]float64{float64(row[x*4]), float64(row[x*4+1]), float64(row[x*4+2])}
+		}
+	}
+	return out
 }
