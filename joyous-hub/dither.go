@@ -85,19 +85,6 @@ const stuckiThresholdModStrength = 12.0
 // same-mix regions with harsh boundaries between them.
 const stuckiPeachThresholdExtra = 0.28
 
-// stuckiAntiRunBias is the max soft threshold nudge toward the second-nearest
-// ink when the causal neighborhood is dominated by the first-nearest.
-const stuckiAntiRunBias = 0.28
-
-// stuckiAntiRunRadius is how far (in pixels) already-written neighbors participate
-// in the anti-run tally — roughly a 5×5 causal window, not a resolution reduction.
-const stuckiAntiRunRadius = 3
-
-// stuckiMaxMonoRun: in peach/skin, after this many consecutive same-ink pixels
-// (image-space), prefer the alternate of {best, second}. Kept mild — aggressive
-// forcing created teal/peach vitiligo regions with sharp borders.
-const stuckiMaxMonoRun = 3
-
 // renderVersion stamps the hub's render cache (10", 13" and 28.5" renders).
 // Bump it in any change that alters rendered output: dither, palettes,
 // sharpening, scaling, tone mapping. Startup clears the cache when the stamp
@@ -127,22 +114,16 @@ const (
 
 // stuckiOptions selects error-diffusion tuning for StuckiTwoPalette.
 type stuckiOptions struct {
-	Kernel            ditherKernel
-	Serpentine        bool
-	EdgePreserve      float64
-	PreDither         bool
-	PreDitherStrength float64
-	DynamicRange      bool
-	ThresholdMod      float64 // 0 = off; else Zhou–Fang midtone threshold jitter (Stucki only)
-	AntiRunBias       float64 // 0 = off; else max thr shift when local ink dominates (Stucki only)
-	// PeachFloyd soft-blends toward Floyd–Steinberg on peach/skin (stuckiPeachWeight):
-	// knobs fade out and error taps lerp Stucki→FS in one scan (no hard face mask).
-	PeachFloyd bool
+	Serpentine   bool
+	EdgePreserve float64
+	PreDither    bool
+	DynamicRange bool
+	ThresholdMod float64 // 0 = off; else Zhou–Fang midtone threshold jitter
 	// ColorDetail (0 = off) is colour edge-enhanced error diffusion: the ink
 	// is chosen for value + ColorDetail*(pixel - local mean), so a leaf that is
 	// yellower or darker than its surroundings leans to the contrasting ink,
 	// while the diffused error still uses the unboosted value (mean tone and
-	// colour balance are unchanged). Fades out on skin with PeachFloyd.
+	// colour balance are unchanged).
 	ColorDetail float64
 	// ColorEdges makes EdgePreserve measure colour distance between pixels
 	// rather than luminance only, so hue edges (yellow leaf on brown) stop
@@ -152,24 +133,6 @@ type stuckiOptions struct {
 	// before tone/colour processing and pre-dither noise, so neither
 	// pipeline-made colour steps nor the noise count as detail or edges.
 	detailSrc image.Image
-}
-
-type ditherKernel int
-
-const (
-	ditherKernelStucki ditherKernel = iota
-	ditherKernelFloydSteinberg
-)
-
-// stuckiOptionsFloyd is the shared production kernel trial: Floyd–Steinberg on
-// the same 6-ink display palette (swatch bake-off preferred FS over Stucki+knobs).
-func stuckiOptionsFloyd(pipe ColorPipeline) stuckiOptions {
-	return stuckiOptions{
-		Kernel:       ditherKernelFloydSteinberg,
-		Serpentine:   true,
-		PreDither:    true,
-		DynamicRange: pipe.LABDynamicRangeEnabled,
-	}
 }
 
 // stuckiOptionsSamsung is the production photo dither (see stuckiOptionsPhoto).
@@ -183,31 +146,19 @@ func stuckiOptionsInkJoy(pipe ColorPipeline) stuckiOptions {
 }
 
 // stuckiOptionsPhoto: Stucki with colour detail and colour edges everywhere,
-// skin included. Since ColorDetail (Dec 2026) the skin-specific dither knobs
-// stopped earning their keep: measured on five faces with the lounge palette,
-// the PeachFloyd FS blend gave no smoother skin (grain 10.84 with, 10.76
-// without) and blurred features; the anti-run nudge cut grain ~5% but laid a
-// regular cross-hatch on smooth light skin (lattice energy 0.071 vs 0.041).
-// The green-ink ban on skin went too (Dec 2026): without runs, green barely
-// lands on skin anyway (0-0.4% on four of five faces either way) and colour
-// error was the same with and without it.
+// skin included. Since ColorDetail (Dec 2026) the skin-specific dither
+// workarounds stopped earning their keep and were removed: measured on five
+// faces with the lounge palette, the Floyd–Steinberg blend on skin gave no
+// smoother skin and blurred features; the anti-run nudge laid a regular
+// cross-hatch on smooth light skin (lattice energy 0.071 vs 0.041); and with
+// runs gone, the green-ink ban made no difference to colour error.
 func stuckiOptionsPhoto(pipe ColorPipeline) stuckiOptions {
-	o := stuckiOptionsPeachFloyd(pipe)
-	o.PeachFloyd = false
-	o.AntiRunBias = 0
-	return o
-}
-
-func stuckiOptionsPeachFloyd(pipe ColorPipeline) stuckiOptions {
 	return stuckiOptions{
-		Kernel:       ditherKernelStucki,
 		Serpentine:   true,
 		EdgePreserve: stuckiEdgePreserve,
 		PreDither:    true,
 		DynamicRange: pipe.LABDynamicRangeEnabled,
 		ThresholdMod: stuckiThresholdModStrength,
-		AntiRunBias:  stuckiAntiRunBias,
-		PeachFloyd:   true,
 		ColorDetail:  stuckiColorDetail,
 		ColorEdges:   true,
 	}
@@ -881,9 +832,6 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	out := make([][]byte, h)
 	for y := range h {
 		out[y] = make([]byte, w)
-		for x := range w {
-			out[y][x] = 0xFF // not yet written (ink 0 is a real palette index)
-		}
 		by := y + 2
 		rtl := opts.Serpentine && y&1 == 1
 		step := func(x int) {
@@ -892,35 +840,17 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 			pg := clamp255(buf[by][bx+1])
 			pb := clamp255(buf[by][bx+2])
 			rgb := [3]float64{pr, pg, pb}
-			srcPx := srcRGB[y][x]
-			thrMod := opts.ThresholdMod
-			antiRun := opts.AntiRunBias
-			edge := opts.EdgePreserve
-			fsMix := 0.0
-			peachScale := 1.0
-			if opts.PeachFloyd {
-				fsMix = peachW[y][x]
-				if fsMix > 1 {
-					fsMix = 1
-				}
-				// Fade Stucki knobs / peach extras as we lean FS on skin.
-				stay := 1 - fsMix
-				thrMod *= stay
-				antiRun *= stay
-				edge *= stay
-				peachScale = stay
-			}
 			pick := rgb
 			if detail != nil {
-				k := opts.ColorDetail * peachScale
+				k := opts.ColorDetail
 				d := detail[y][x]
 				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
 			}
-			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, thrMod, out, rtl, antiRun, peachScale)
+			idx := nearestColorThresholdModPeach(pick, srcRGB[y][x], peachW[y][x], palette, x, y, opts.ThresholdMod)
 			out[y][x] = byte(idx)
 			stuckiSpreadError(buf, lum, edgeRGB, h, w, by, x+2, x, y,
 				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2],
-				rtl, edge, fsMix)
+				rtl, opts.EdgePreserve)
 		}
 		if rtl {
 			for x := w - 1; x >= 0; x-- {
@@ -935,27 +865,16 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	return out
 }
 
-// stuckiSpreadError distributes quantization error. fsMix in [0,1] lerps Stucki taps
-// toward Floyd–Steinberg (same serpentine polarity). Edge preserve scales with the
-// Stucki share (FS path ignores it via caller passing edge*(1-fsMix)).
-func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64, h, w, by, xc, cx, cy int, er, eg, eb float64, rtl bool, edgePreserve, fsMix float64) {
-	if fsMix < 0 {
-		fsMix = 0
-	}
-	if fsMix > 1 {
-		fsMix = 1
-	}
-	const (
-		sA, sB, sC, sD = 8.0 / 42, 4.0 / 42, 2.0 / 42, 1.0 / 42
-		f7, f5, f3, f1 = 7.0 / 16, 5.0 / 16, 3.0 / 16, 1.0 / 16
-	)
-	sm, fm := 1-fsMix, fsMix
+// stuckiSpreadError distributes quantization error over the Stucki taps,
+// attenuated across edges when edgePreserve > 0.
+func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64, h, w, by, xc, cx, cy int, er, eg, eb float64, rtl bool, edgePreserve float64) {
+	const sA, sB, sC, sD = 8.0 / 42, 4.0 / 42, 2.0 / 42, 1.0 / 42
 	centerLum := 0.0
 	if lum != nil {
 		centerLum = lum[cy][cx]
 	}
 	addErr := func(ry, rx int, wt float64) {
-		if wt == 0 || ry >= h+4 || rx < 0 || rx >= w+4 {
+		if ry >= h+4 || rx < 0 || rx >= w+4 {
 			return
 		}
 		if lum != nil && edgePreserve > 0 {
@@ -973,34 +892,33 @@ func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64,
 		buf[ry][base+1] += eg * wt
 		buf[ry][base+2] += eb * wt
 	}
-	// Blend Stucki (wide) and FS (compact) onto the union of neighbor offsets.
 	if rtl {
-		addErr(by, xc-1, sm*sA+fm*f7) // left 1
-		addErr(by, xc-2, sm*sB)       // left 2 (Stucki only)
-		addErr(by+1, xc+2, sm*sC)     // Stucki only
-		addErr(by+1, xc+1, sm*sB+fm*f3)
-		addErr(by+1, xc, sm*sA+fm*f5)
-		addErr(by+1, xc-1, sm*sB+fm*f1)
-		addErr(by+1, xc-2, sm*sC)
-		addErr(by+2, xc+2, sm*sD)
-		addErr(by+2, xc+1, sm*sC)
-		addErr(by+2, xc, sm*sB)
-		addErr(by+2, xc-1, sm*sC)
-		addErr(by+2, xc-2, sm*sD)
+		addErr(by, xc-1, sA)
+		addErr(by, xc-2, sB)
+		addErr(by+1, xc+2, sC)
+		addErr(by+1, xc+1, sB)
+		addErr(by+1, xc, sA)
+		addErr(by+1, xc-1, sB)
+		addErr(by+1, xc-2, sC)
+		addErr(by+2, xc+2, sD)
+		addErr(by+2, xc+1, sC)
+		addErr(by+2, xc, sB)
+		addErr(by+2, xc-1, sC)
+		addErr(by+2, xc-2, sD)
 		return
 	}
-	addErr(by, xc+1, sm*sA+fm*f7)
-	addErr(by, xc+2, sm*sB)
-	addErr(by+1, xc-2, sm*sC)
-	addErr(by+1, xc-1, sm*sB+fm*f3)
-	addErr(by+1, xc, sm*sA+fm*f5)
-	addErr(by+1, xc+1, sm*sB+fm*f1)
-	addErr(by+1, xc+2, sm*sC)
-	addErr(by+2, xc-2, sm*sD)
-	addErr(by+2, xc-1, sm*sC)
-	addErr(by+2, xc, sm*sB)
-	addErr(by+2, xc+1, sm*sC)
-	addErr(by+2, xc+2, sm*sD)
+	addErr(by, xc+1, sA)
+	addErr(by, xc+2, sB)
+	addErr(by+1, xc-2, sC)
+	addErr(by+1, xc-1, sB)
+	addErr(by+1, xc, sA)
+	addErr(by+1, xc+1, sB)
+	addErr(by+1, xc+2, sC)
+	addErr(by+2, xc-2, sD)
+	addErr(by+2, xc-1, sC)
+	addErr(by+2, xc, sB)
+	addErr(by+2, xc+1, sC)
+	addErr(by+2, xc+2, sD)
 }
 
 func buildLuminanceGrid(img image.Image, h, w int) [][]float64 {
@@ -1068,8 +986,8 @@ func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
 	return 1 - preserve*t
 }
 
-// StuckiTwoPalette runs error diffusion in displayPalette (P2) space after shared
-// LAB/portrait/pre-dither preprocessing. Kernel is Stucki or Floyd–Steinberg.
+// StuckiTwoPalette runs Stucki error diffusion in displayPalette (P2) space
+// after shared LAB/portrait/pre-dither preprocessing.
 // Map indices to send values with RenderIndicesToRGB (Samsung P1) or indicesToHi (InkJoy).
 func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPipeline, flatRGB bool, opts stuckiOptions) [][]byte {
 	if shouldSharpen(pipe, img, flatRGB) {
@@ -1132,103 +1050,9 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		src = applyHighlightRolloff(src, displayPalette, pipe.PeopleLikely)
 	}
 	if opts.PreDither && !flatRGB {
-		noise := stuckiPreDitherNoise
-		if opts.PreDitherStrength > 0 {
-			noise = opts.PreDitherStrength
-		}
-		if noise > 0 {
-			src = applyPreDitherNoise(src, noise)
-		}
+		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
 	}
-	switch opts.Kernel {
-	case ditherKernelFloydSteinberg:
-		return FloydSteinbergDither(src, displayPalette)
-	default:
-		return StuckiDither(src, displayPalette, opts)
-	}
-}
-
-// FloydSteinbergDither quantizes to palette with Floyd–Steinberg error diffusion
-// (serpentine). Same 6-ink palette as Stucki — kernel only.
-func FloydSteinbergDither(img image.Image, palette [][3]float64) [][]byte {
-	return errorDiffuseDither(img, palette, true, []errTap{
-		{0, 1, 7 / 16.0},
-		{1, -1, 3 / 16.0},
-		{1, 0, 5 / 16.0},
-		{1, 1, 1 / 16.0},
-	})
-}
-
-// AtkinsonDither is a lighter-diffusion competitor (often grainier, less muddy).
-func AtkinsonDither(img image.Image, palette [][3]float64) [][]byte {
-	return errorDiffuseDither(img, palette, true, []errTap{
-		{0, 1, 1 / 8.0},
-		{0, 2, 1 / 8.0},
-		{1, -1, 1 / 8.0},
-		{1, 0, 1 / 8.0},
-		{1, 1, 1 / 8.0},
-		{2, 0, 1 / 8.0},
-	})
-}
-
-type errTap struct {
-	dy, dx int
-	w      float64
-}
-
-func errorDiffuseDither(img image.Image, palette [][3]float64, serpentine bool, taps []errTap) [][]byte {
-	src := asRGBA(img)
-	b := src.Bounds()
-	h, w := b.Dy(), b.Dx()
-	buf := make([][]float64, h)
-	for y := range h {
-		buf[y] = make([]float64, w*3)
-		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		for x := range w {
-			i := x * 4
-			buf[y][x*3] = float64(row[i])
-			buf[y][x*3+1] = float64(row[i+1])
-			buf[y][x*3+2] = float64(row[i+2])
-		}
-	}
-	out := make([][]byte, h)
-	for y := range h {
-		out[y] = make([]byte, w)
-		rtl := serpentine && y&1 == 1
-		step := func(x int) {
-			i := x * 3
-			rgb := [3]float64{clamp255(buf[y][i]), clamp255(buf[y][i+1]), clamp255(buf[y][i+2])}
-			idx := nearestColor(rgb, palette)
-			out[y][x] = byte(idx)
-			er := rgb[0] - palette[idx][0]
-			eg := rgb[1] - palette[idx][1]
-			eb := rgb[2] - palette[idx][2]
-			for _, t := range taps {
-				nx := x + t.dx
-				if rtl {
-					nx = x - t.dx
-				}
-				ny := y + t.dy
-				if ny < 0 || ny >= h || nx < 0 || nx >= w {
-					continue
-				}
-				j := nx * 3
-				buf[ny][j] += er * t.w
-				buf[ny][j+1] += eg * t.w
-				buf[ny][j+2] += eb * t.w
-			}
-		}
-		if rtl {
-			for x := w - 1; x >= 0; x-- {
-				step(x)
-			}
-			continue
-		}
-		for x := range w {
-			step(x)
-		}
-	}
-	return out
+	return StuckiDither(src, displayPalette, opts)
 }
 
 func applyPreDitherNoise(img image.Image, strength float64) *image.RGBA {
@@ -1755,22 +1579,15 @@ func nearestColor(rgb [3]float64, palette [][3]float64) int {
 	return best
 }
 
-// nearestColorThresholdMod is a multi-level Zhou–Fang threshold modulation:
-// choose between the two nearest inks by comparing the projection along their
-// RGB axis to a midtone-jittered threshold (0.5 ± noise). When antiRunBias > 0,
-// already-written neighbors further nudge toward the second ink, and a hard
-// run cap forces a break once a mono streak gets long. Peach/skin gating uses
-// srcRGB (original pixel), not the error-diffused sample — otherwise anti-run
-// disables itself inside yellow face blotches. Diffusion error still uses the
-// unmodulated sample (caller responsibility).
-func nearestColorThresholdMod(rgb, srcRGB [3]float64, palette [][3]float64, x, y int, strength float64, out [][]byte, rtl bool, antiRunBias, peachScale float64) int {
-	return nearestColorThresholdModPeach(rgb, srcRGB, stuckiPeachWeight(srcRGB), palette, x, y, strength, out, rtl, antiRunBias, peachScale)
-}
-
-// nearestColorThresholdModPeach is nearestColorThresholdMod with the source
-// pixel's peach weight supplied (StuckiDither precomputes it per pixel).
-func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette [][3]float64, x, y int, strength float64, out [][]byte, rtl bool, antiRunBias, peachScale float64) int {
-	if strength <= 0 && antiRunBias <= 0 {
+// nearestColorThresholdModPeach is a multi-level Zhou–Fang threshold
+// modulation: choose between the two nearest inks by comparing the projection
+// along their RGB axis to a midtone-jittered threshold (0.5 ± noise), with
+// extra jitter on skin (srcPeach, the source pixel's peach weight) so peach
+// midtones mix finely. Gating uses srcRGB, the original pixel, not the
+// error-diffused sample. Diffusion error still uses the unmodulated sample
+// (caller responsibility).
+func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette [][3]float64, x, y int, strength float64) int {
+	if strength <= 0 {
 		return nearestColor(rgb, palette)
 	}
 	best, second := 0, -1
@@ -1794,11 +1611,7 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 	}
 	srcLum := 0.2126*srcRGB[0] + 0.7152*srcRGB[1] + 0.0722*srcRGB[2]
 	mid := stuckiMidtoneModWeight(srcLum)
-	if peachScale < 0 {
-		peachScale = 0
-	}
-	peach := srcPeach * peachScale
-	if mid < 0.04 && antiRunBias <= 0 {
+	if mid < 0.04 {
 		return best
 	}
 	b := palette[best]
@@ -1810,167 +1623,14 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 	}
 	// t = 0 at best ink, 1 at second-nearest.
 	t := ((rgb[0]-b[0])*vx + (rgb[1]-b[1])*vy + (rgb[2]-b[2])*vz) / len2
-
-	thr := 0.5
-	if strength > 0 && mid > 0 {
-		amp := (strength / 50.0) * mid
-		if peach > 0.02 {
-			amp += stuckiPeachThresholdExtra * peach
-		}
-		thr += preDitherNoiseSample(x, y, 3) * amp
+	amp := (strength / 50.0) * mid
+	if srcPeach > 0.02 {
+		amp += stuckiPeachThresholdExtra * srcPeach
 	}
-	if antiRunBias > 0 && out != nil && peach > 0.02 {
-		dom := stuckiCausalInkDominance(out, x, y, best, stuckiAntiRunRadius, rtl)
-		run := stuckiScanMonoRun(out, x, y, best, rtl)
-		if v := stuckiVertMonoRun(out, x, y, best); v > run {
-			run = v
-		}
-		runFrac := float64(run) / float64(stuckiMaxMonoRun)
-		if runFrac > 1 {
-			runFrac = 1
-		}
-		push := dom
-		if runFrac > push {
-			push = runFrac
-		}
-		thr -= antiRunBias * push * peach
-		if thr < 0.2 {
-			thr = 0.2
-		}
+	if t >= 0.5+preDitherNoiseSample(x, y, 3)*amp {
+		return second
 	}
-	cand := best
-	if t >= thr {
-		cand = second
-	}
-	// Mild hard break only for long mono runs of the nearest ink — soft bias
-	// handles most island pressure without carving teal/peach region borders.
-	if antiRunBias > 0 && out != nil && peach > 0.08 && cand == best {
-		run := stuckiImageMonoRun(out, x, y, best)
-		if run >= stuckiMaxMonoRun {
-			return second
-		}
-	}
-	return cand
-}
-
-// stuckiImageMonoRun is the longer of: horizontal run across already-written
-// neighbors on this row (both directions — whichever side exists), and vertical
-// run above. This matches blotches as seen on the frame, not just scan order.
-func stuckiImageMonoRun(out [][]byte, x, y, ink int) int {
-	hRun := stuckiScanMonoRun(out, x, y, ink, false) // left
-	if r := stuckiScanMonoRun(out, x, y, ink, true); r > hRun {
-		hRun = r // right (written on RTL rows)
-	}
-	vRun := stuckiVertMonoRun(out, x, y, ink)
-	if vRun > hRun {
-		return vRun
-	}
-	return hRun
-}
-
-// stuckiScanMonoRun counts how many consecutive already-written pixels behind
-// the scan head match ink (horizontal only). 0xFF marks unwritten.
-func stuckiScanMonoRun(out [][]byte, x, y, ink int, rtl bool) int {
-	h := len(out)
-	if h == 0 || y < 0 || y >= h {
-		return 0
-	}
-	w := len(out[0])
-	run := 0
-	if rtl {
-		for nx := x + 1; nx < w; nx++ {
-			v := out[y][nx]
-			if v == 0xFF || int(v) != ink {
-				break
-			}
-			run++
-			if run >= stuckiMaxMonoRun+2 {
-				break
-			}
-		}
-		return run
-	}
-	for nx := x - 1; nx >= 0; nx-- {
-		v := out[y][nx]
-		if v == 0xFF || int(v) != ink {
-			break
-		}
-		run++
-		if run >= stuckiMaxMonoRun+2 {
-			break
-		}
-	}
-	return run
-}
-
-// stuckiVertMonoRun counts same-ink pixels directly above (always causal).
-func stuckiVertMonoRun(out [][]byte, x, y, ink int) int {
-	h := len(out)
-	if h == 0 || y <= 0 || x < 0 {
-		return 0
-	}
-	w := len(out[0])
-	if x >= w {
-		return 0
-	}
-	run := 0
-	for ny := y - 1; ny >= 0; ny-- {
-		v := out[ny][x]
-		if v == 0xFF || int(v) != ink {
-			break
-		}
-		run++
-		if run >= stuckiMaxMonoRun+2 {
-			break
-		}
-	}
-	return run
-}
-
-// stuckiCausalInkDominance is the fraction of already-written neighbors within
-// radius that match ink. Only causal pixels are counted (respects serpentine).
-func stuckiCausalInkDominance(out [][]byte, x, y, ink, radius int, rtl bool) float64 {
-	h := len(out)
-	if h == 0 || radius <= 0 {
-		return 0
-	}
-	w := len(out[0])
-	count, total := 0, 0
-	for dy := -radius; dy <= 0; dy++ {
-		ny := y + dy
-		if ny < 0 || ny >= h {
-			continue
-		}
-		for dx := -radius; dx <= radius; dx++ {
-			if dy == 0 {
-				if rtl {
-					// Serpentine RTL: higher x already written.
-					if dx <= 0 {
-						continue
-					}
-				} else if dx >= 0 {
-					// LTR: lower x already written.
-					continue
-				}
-			}
-			nx := x + dx
-			if nx < 0 || nx >= w {
-				continue
-			}
-			v := out[ny][nx]
-			if v == 0xFF {
-				continue
-			}
-			total++
-			if int(v) == ink {
-				count++
-			}
-		}
-	}
-	if total == 0 {
-		return 0
-	}
-	return float64(count) / float64(total)
+	return best
 }
 
 // stuckiMidtoneModWeight peaks across midtones for mild Zhou–Fang jitter.
