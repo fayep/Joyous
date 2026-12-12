@@ -1014,16 +1014,6 @@ func inkAffinityRayWeight(lab [3]float64, strength float64, portraitEnhance bool
 	return w
 }
 
-// raySkinForbidsGreen is the remapped-face band: peach at panel-safe L*,
-// far enough from green ink that G is only a luminance crutch.
-func raySkinForbidsGreen(rgb [3]float64) bool {
-	return raySkinForbidsGreenLAB(srgbToLAB(paletteRGB01(rgb)))
-}
-
-func raySkinForbidsGreenLAB(lab [3]float64) bool {
-	return lab[0] >= 16 && lab[0] <= 72 && lab[1] >= 6 && lab[2] >= 2
-}
-
 func shouldApplyInkAffinityRay(pipe ColorPipeline, img image.Image, flatRGB bool) bool {
 	if flatRGB || !pipe.LABInkAffinityRayEnabled || pipe.LABInkAffinityRayStrength <= 0 {
 		return false
