@@ -108,7 +108,8 @@ const stuckiMaxMonoRun = 3
 //	3: ColorDetail/ColorEdges measured before colour processing (sky seam)
 //	4: no PeachFloyd blend or anti-run on skin (stuckiOptionsPhoto)
 //	5: people photos detected by Apple Vision faces (peopleDetectVersion 3)
-const renderVersion = 5
+//	6: highlight roll-off (soft gamut compression near panel white)
+const renderVersion = 6
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1153,6 +1154,9 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.ColorEdges = false
 	} else {
 		opts.detailSrc = photo
+	}
+	if !flatRGB {
+		src = applyHighlightRolloff(src, displayPalette)
 	}
 	if opts.PreDither && !flatRGB {
 		noise := stuckiPreDitherNoise
