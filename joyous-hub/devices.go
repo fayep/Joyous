@@ -558,6 +558,12 @@ func (r *DeviceRegistry) SetSamsungMAC(id, mac string) bool {
 }
 
 // UpdateSamsungIP updates the reachable IP for a Samsung device.
+//
+// Only pass an address that has answered MDC: the bridge pushes to it, and an
+// asleep frame can't be rediscovered over SSDP, so a wrong address (12 Dec
+// 2026: the router, learned from a browser pulling the frame's cache) leaves
+// every send failing. Callers verify first: discovery and MAC migration read
+// the Wi-Fi MAC over MDC; device.touch probes samsungIPLooksLikeFrame.
 func (r *DeviceRegistry) UpdateSamsungIP(id, ip string) bool {
 	if ip == "" {
 		return false
