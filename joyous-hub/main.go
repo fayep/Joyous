@@ -110,6 +110,11 @@ func main() {
 	} else if len(removed) > 0 {
 		log.Printf("removed %d stored calibration image(s) from the library: %s", len(removed), strings.Join(removed, ", "))
 	}
+	if cleared, err := imageStore.EnsureRenderVersion(); err != nil {
+		log.Printf("warn: render cache version: %v", err)
+	} else if cleared {
+		log.Printf("render cache cleared for render version %d", renderVersion)
+	}
 	// Overlays are stamped at send time now: drop the per-weather composites
 	// earlier builds cached, and trim each frame's play files.
 	if n, err := imageStore.RemoveOverlayComposites(); err != nil {
