@@ -109,7 +109,8 @@ const stuckiMaxMonoRun = 3
 //	4: no PeachFloyd blend or anti-run on skin (stuckiOptionsPhoto)
 //	5: people photos detected by Apple Vision faces (peopleDetectVersion 3)
 //	6: highlight roll-off (soft gamut compression near panel white)
-const renderVersion = 6
+//	7: no green-ink ban on skin
+const renderVersion = 7
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -136,9 +137,6 @@ type stuckiOptions struct {
 	// PeachFloyd soft-blends toward Floyd–Steinberg on peach/skin (stuckiPeachWeight):
 	// knobs fade out and error taps lerp Stucki→FS in one scan (no hard face mask).
 	PeachFloyd bool
-	// SkipGreenOnSkin drops green ink on remapped face pixels (ray affinity).
-	// Green is the panel's mid-grey crutch; on skin it reads as sage dust.
-	SkipGreenOnSkin bool
 	// ColorDetail (0 = off) is colour edge-enhanced error diffusion: the ink
 	// is chosen for value + ColorDetail*(pixel - local mean), so a leaf that is
 	// yellower or darker than its surroundings leans to the contrasting ink,
@@ -189,8 +187,9 @@ func stuckiOptionsInkJoy(pipe ColorPipeline) stuckiOptions {
 // the PeachFloyd FS blend gave no smoother skin (grain 10.84 with, 10.76
 // without) and blurred features; the anti-run nudge cut grain ~5% but laid a
 // regular cross-hatch on smooth light skin (lattice energy 0.071 vs 0.041).
-// The green ban on skin (SkipGreenOnSkin, set by the ray pass) stays: it is
-// about colour cast, not texture.
+// The green-ink ban on skin went too (Dec 2026): without runs, green barely
+// lands on skin anyway (0-0.4% on four of five faces either way) and colour
+// error was the same with and without it.
 func stuckiOptionsPhoto(pipe ColorPipeline) stuckiOptions {
 	o := stuckiOptionsPeachFloyd(pipe)
 	o.PeachFloyd = false
@@ -846,35 +845,15 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 	}
 
-	// Precompute a green-banned palette once (for SkipGreenOnSkin). palette is a
-	// slice, so copying it here avoids aliasing its backing array when the
-	// per-pixel loop below swaps in the green-banned variant.
-	var palNoGreen [][3]float64
-	if opts.SkipGreenOnSkin && len(palette) > 5 {
-		palNoGreen = append([][3]float64(nil), palette...)
-		palNoGreen[5] = [3]float64{1e9, 1e9, 1e9}
-	}
-
-	// The source pixel's LAB only feeds the peach weight and the skin
-	// green-ban, and never changes during the dither, so convert each pixel
-	// once up front (batched and in parallel) rather than up to three times
-	// inside the serial error-diffusion loop.
+	// The source pixel's LAB only feeds the peach weight and never changes
+	// during the dither, so convert each pixel once up front (batched and in
+	// parallel) rather than inside the serial error-diffusion loop.
 	peachW := make([][]float64, h)
-	var noGreen [][]bool
-	if palNoGreen != nil {
-		noGreen = make([][]bool, h)
-	}
 	labRowsParallel(src, func(y int, lab [][3]float64) {
 		y -= b.Min.Y
 		peachW[y] = make([]float64, w)
 		for x := range w {
 			peachW[y][x] = stuckiPeachWeightLAB(lab[x])
-		}
-		if noGreen != nil {
-			noGreen[y] = make([]bool, w)
-			for x := range w {
-				noGreen[y][x] = raySkinForbidsGreenLAB(lab[x])
-			}
 		}
 	})
 
@@ -930,19 +909,13 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				edge *= stay
 				peachScale = stay
 			}
-			pal := palette
-			if noGreen != nil && noGreen[y][x] {
-				// Green is sage grey on skin. White stays for the top of a
-				// 3–5 stop range; banning it made abrupt 3-ink islands.
-				pal = palNoGreen
-			}
 			pick := rgb
 			if detail != nil {
 				k := opts.ColorDetail * peachScale
 				d := detail[y][x]
 				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
 			}
-			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], pal, x, y, thrMod, out, rtl, antiRun, peachScale)
+			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, thrMod, out, rtl, antiRun, peachScale)
 			out[y][x] = byte(idx)
 			stuckiSpreadError(buf, lum, edgeRGB, h, w, by, x+2, x, y,
 				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2],
@@ -1130,7 +1103,6 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		if fitDR {
 			src = remapRayDRSpan(src, pipe, rayFitPalette, displayPalette)
 		}
-		opts.SkipGreenOnSkin = true
 		if opts.EdgePreserve < 0.7 {
 			opts.EdgePreserve = 0.7
 		}
