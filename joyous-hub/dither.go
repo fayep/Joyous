@@ -881,7 +881,7 @@ func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64,
 			nx, ny := rx-2, ry-2
 			if nx >= 0 && nx < w && ny >= 0 && ny < h {
 				if edgeRGB != nil {
-					wt *= stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(edgeRGB[cy][cx], edgeRGB[ny][nx], centerLum, lum[ny][nx]), edgePreserve)
+					wt *= stuckiColorEdgeAttenuation(edgeRGB[cy][cx], edgeRGB[ny][nx], centerLum, lum[ny][nx], edgePreserve)
 				} else {
 					wt *= stuckiEdgeAttenuation(centerLum, lum[ny][nx], edgePreserve)
 				}
@@ -970,6 +970,18 @@ func stuckiColorEdgeDiff(a, b [3]float64, lumA, lumB float64) float64 {
 		return l
 	}
 	return d
+}
+
+// stuckiColorEdgeAttenuation is stuckiEdgeAttenuationDiff of
+// stuckiColorEdgeDiff, with the common smooth case (both differences within
+// stuckiEdgeSoft: full transfer) settled on squared distance, no sqrt.
+func stuckiColorEdgeAttenuation(a, b [3]float64, lumA, lumB, preserve float64) float64 {
+	dr, dg, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
+	d2 := (dr*dr + dg*dg + db*db) / 3
+	if l := lumA - lumB; d2 <= stuckiEdgeSoft*stuckiEdgeSoft && l <= stuckiEdgeSoft && l >= -stuckiEdgeSoft {
+		return 1
+	}
+	return stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(a, b, lumA, lumB), preserve)
 }
 
 func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
@@ -1816,7 +1828,8 @@ func encodePNG(img image.Image) []byte {
 }
 
 // colorDetailGrid returns pixel - GaussianBlur(pixel, sigma) per RGB channel:
-// the fine detail ColorDetail amplifies at ink selection.
+// the fine detail ColorDetail amplifies at ink selection. Both separable
+// passes run rows in parallel (each output pixel's arithmetic is unchanged).
 func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -1832,12 +1845,7 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 		k[i] /= sum
 	}
 	px := make([][3]float64, w*h)
-	for y := range h {
-		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		for x := range w {
-			px[y*w+x] = [3]float64{float64(row[x*4]), float64(row[x*4+1]), float64(row[x*4+2])}
-		}
-	}
+	tmp := make([][3]float64, w*h)
 	clampI := func(v, n int) int {
 		if v < 0 {
 			return 0
@@ -1847,34 +1855,45 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 		}
 		return v
 	}
-	tmp := make([][3]float64, w*h)
-	for y := range h {
-		for x := range w {
-			var acc [3]float64
-			for i, kv := range k {
-				p := px[y*w+clampI(x+i-r, w)]
-				acc[0] += kv * p[0]
-				acc[1] += kv * p[1]
-				acc[2] += kv * p[2]
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
+			for x := range w {
+				px[y*w+x] = [3]float64{float64(row[x*4]), float64(row[x*4+1]), float64(row[x*4+2])}
 			}
-			tmp[y*w+x] = acc
 		}
-	}
+	})
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			for x := range w {
+				var acc [3]float64
+				for i, kv := range k {
+					p := px[y*w+clampI(x+i-r, w)]
+					acc[0] += kv * p[0]
+					acc[1] += kv * p[1]
+					acc[2] += kv * p[2]
+				}
+				tmp[y*w+x] = acc
+			}
+		}
+	})
 	out := make([][][3]float64, h)
-	for y := range h {
-		out[y] = make([][3]float64, w)
-		for x := range w {
-			var acc [3]float64
-			for i, kv := range k {
-				p := tmp[clampI(y+i-r, h)*w+x]
-				acc[0] += kv * p[0]
-				acc[1] += kv * p[1]
-				acc[2] += kv * p[2]
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			out[y] = make([][3]float64, w)
+			for x := range w {
+				var acc [3]float64
+				for i, kv := range k {
+					p := tmp[clampI(y+i-r, h)*w+x]
+					acc[0] += kv * p[0]
+					acc[1] += kv * p[1]
+					acc[2] += kv * p[2]
+				}
+				c := px[y*w+x]
+				out[y][x] = [3]float64{c[0] - acc[0], c[1] - acc[1], c[2] - acc[2]}
 			}
-			c := px[y*w+x]
-			out[y][x] = [3]float64{c[0] - acc[0], c[1] - acc[1], c[2] - acc[2]}
 		}
-	}
+	})
 	return out
 }
 
