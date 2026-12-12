@@ -5,11 +5,21 @@ Lab is the source of truth; RGB is derived from it.
 
 | Panel | Folder | Meter | Illuminant/observer | Used by |
 |---|---|---|---|---|
-| reMarkable Paper Pro | `remarkable-paper-pro/` | Variable ColorMuse 3 (via VT Inspire) | D65 / 10° | `paletteRemarkableDisplay` (joyous-hub/remarkable.go) |
+| Lounge Samsung (31") | `samsung-lounge/` | Variable ColorMuse 3 (via VT Inspire), 45/0, M2 | D65 / 10° | device colour override `samsung:B0F2F657D5CD` |
+| InkJoy 10" | `inkjoy-10/` | same | D65 / 10° | device colour override `D0CF13EF4080` |
+| InkJoy 28.5" (8 inks: + goldenrod, orange) | `inkjoy-28/` | same | D65 / 10° | device colour override `3844BE396C90` |
+| 13" (Seeed, InkJoy clone) | `seeed-13/` | same | D65 / 10° | device colour override `94A990D08BE0` |
+| reMarkable Paper Pro | `remarkable-paper-pro/` | same | D65 / 10° | `paletteRemarkableDisplay` (joyous-hub/remarkable.go) |
 
-The Samsung, 10", 28.5", 13" and 7" palettes have not been meter-measured
-yet: they were read from photos of calibration charts (see the joyous-hub
-palette comments).
+The device overrides in the hub's `color_overrides.json` are these Lab
+readings converted to sRGB (checked 12 Dec 2026: within ΔE 0.2-1.0, up to
+2.2 where an ink lies outside sRGB, e.g. the 13"'s yellow). The 7"
+(GooDisplay) has not been meter-measured; it still uses photo-derived
+values.
+
+The Samsung, InkJoy and 13" readings were taken on 27-28 Nov 2026; one
+`Scanned Color <date>-<ink>.csv` export per ink, unedited. Originals are in
+`~/colormuse/<panel>/`.
 
 ## reMarkable Paper Pro (9 Dec 2026)
 
