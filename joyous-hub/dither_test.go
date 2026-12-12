@@ -472,17 +472,19 @@ func TestStuckiOptionsProdKernels(t *testing.T) {
 	for name, opts := range map[string]stuckiOptions{
 		"InkJoy":  stuckiOptionsInkJoy(pipe),
 		"Samsung": stuckiOptionsSamsung(pipe),
-		"shared":  stuckiOptionsPeachFloyd(pipe),
 	} {
-		if opts.Kernel != ditherKernelStucki || !opts.PeachFloyd {
-			t.Fatalf("%s should be Stucki+PeachFloyd, got %+v", name, opts)
+		if opts.Kernel != ditherKernelStucki || opts.PeachFloyd || opts.AntiRunBias != 0 {
+			t.Fatalf("%s should be Stucki without the skin FS blend or anti-run, got %+v", name, opts)
 		}
-		if opts.ThresholdMod == 0 || opts.AntiRunBias == 0 || opts.EdgePreserve == 0 {
-			t.Fatalf("%s should keep Stucki knobs outside peach, got %+v", name, opts)
+		if opts.ThresholdMod == 0 || opts.EdgePreserve == 0 || opts.ColorDetail == 0 || !opts.ColorEdges {
+			t.Fatalf("%s should keep threshold mod, edge preserve and colour detail, got %+v", name, opts)
 		}
 		if !opts.Serpentine || !opts.PreDither {
 			t.Fatalf("%s expected serpentine+pre-dither, got %+v", name, opts)
 		}
+	}
+	if o := stuckiOptionsPeachFloyd(pipe); !o.PeachFloyd || o.AntiRunBias == 0 {
+		t.Fatalf("stuckiOptionsPeachFloyd (swatch comparison) should keep its skin knobs, got %+v", o)
 	}
 	dr := stuckiOptionsFloyd(ColorPipeline{LABDynamicRangeEnabled: true})
 	if !dr.DynamicRange || dr.Kernel != ditherKernelFloydSteinberg || dr.PeachFloyd {
@@ -507,7 +509,7 @@ func TestStuckiPeachFloydFadesKnobs(t *testing.T) {
 	knobs := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptions{
 		Serpentine: true, ThresholdMod: stuckiThresholdModStrength, AntiRunBias: stuckiAntiRunBias,
 	})
-	hybrid := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptionsSamsung(ColorPipeline{}))
+	hybrid := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptionsPeachFloyd(ColorPipeline{}))
 	fs := FloydSteinbergDither(img, PaletteSamsungDisplay[:])
 	// Hybrid on solid peach should track FS more closely than knobbed Stucki
 	// (hamming distance), not necessarily byte-identical.

@@ -106,7 +106,8 @@ const stuckiMaxMonoRun = 3
 //
 //	2: colour edge-enhanced error diffusion (ColorDetail, ColorEdges)
 //	3: ColorDetail/ColorEdges measured before colour processing (sky seam)
-const renderVersion = 3
+//	4: no PeachFloyd blend or anti-run on skin (stuckiOptionsPhoto)
+const renderVersion = 4
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -170,15 +171,29 @@ func stuckiOptionsFloyd(pipe ColorPipeline) stuckiOptions {
 	}
 }
 
-// stuckiOptionsSamsung: Stucki+knobs for gradients/structure; soft FS on peach/faces.
+// stuckiOptionsSamsung is the production photo dither (see stuckiOptionsPhoto).
 func stuckiOptionsSamsung(pipe ColorPipeline) stuckiOptions {
-	return stuckiOptionsPeachFloyd(pipe)
+	return stuckiOptionsPhoto(pipe)
 }
 
-// stuckiOptionsInkJoy matches Samsung: portraits (often portrait-orientation) need the
-// same peach→FS soft blend; Stucki+knobs remain elsewhere.
+// stuckiOptionsInkJoy matches Samsung (also used by the reMarkable).
 func stuckiOptionsInkJoy(pipe ColorPipeline) stuckiOptions {
-	return stuckiOptionsPeachFloyd(pipe)
+	return stuckiOptionsPhoto(pipe)
+}
+
+// stuckiOptionsPhoto: Stucki with colour detail and colour edges everywhere,
+// skin included. Since ColorDetail (Dec 2026) the skin-specific dither knobs
+// stopped earning their keep: measured on five faces with the lounge palette,
+// the PeachFloyd FS blend gave no smoother skin (grain 10.84 with, 10.76
+// without) and blurred features; the anti-run nudge cut grain ~5% but laid a
+// regular cross-hatch on smooth light skin (lattice energy 0.071 vs 0.041).
+// The green ban on skin (SkipGreenOnSkin, set by the ray pass) stays: it is
+// about colour cast, not texture.
+func stuckiOptionsPhoto(pipe ColorPipeline) stuckiOptions {
+	o := stuckiOptionsPeachFloyd(pipe)
+	o.PeachFloyd = false
+	o.AntiRunBias = 0
+	return o
 }
 
 func stuckiOptionsPeachFloyd(pipe ColorPipeline) stuckiOptions {
