@@ -18,7 +18,7 @@ func ApplyInkAffinityRay(img image.Image, displayPalette [][3]float64, strength 
 	field := buildRayFieldLAB(lab)
 	mask := buildRayFaceMaskLAB(lab, field)
 	guide := buildRayLGuideLAB(lab, field, mask)
-	return labMapImage(img, func(x, y int, p *[3]float64) bool {
+	return labMapGrid(img, lab, func(x, y int, p *[3]float64) bool {
 		lab := *p
 		w := mask.weight(x, y)
 		if w > strength {
@@ -1025,5 +1025,5 @@ func shouldApplyInkAffinityRay(pipe ColorPipeline, img image.Image, flatRGB bool
 	if !pipe.PeopleLikely {
 		return false
 	}
-	return UniqueColors(img) > 6
+	return moreColorsThan(img, 6)
 }

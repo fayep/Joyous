@@ -468,76 +468,17 @@ func TestStuckiEdgeAttenuation(t *testing.T) {
 }
 
 func TestStuckiOptionsProdKernels(t *testing.T) {
-	pipe := ColorPipeline{}
+	pipe := ColorPipeline{LABDynamicRangeEnabled: true}
 	for name, opts := range map[string]stuckiOptions{
 		"InkJoy":  stuckiOptionsInkJoy(pipe),
 		"Samsung": stuckiOptionsSamsung(pipe),
 	} {
-		if opts.Kernel != ditherKernelStucki || opts.PeachFloyd || opts.AntiRunBias != 0 {
-			t.Fatalf("%s should be Stucki without the skin FS blend or anti-run, got %+v", name, opts)
-		}
 		if opts.ThresholdMod == 0 || opts.EdgePreserve == 0 || opts.ColorDetail == 0 || !opts.ColorEdges {
 			t.Fatalf("%s should keep threshold mod, edge preserve and colour detail, got %+v", name, opts)
 		}
-		if !opts.Serpentine || !opts.PreDither {
-			t.Fatalf("%s expected serpentine+pre-dither, got %+v", name, opts)
+		if !opts.Serpentine || !opts.PreDither || !opts.DynamicRange {
+			t.Fatalf("%s expected serpentine, pre-dither and dynamic range, got %+v", name, opts)
 		}
-	}
-	if o := stuckiOptionsPeachFloyd(pipe); !o.PeachFloyd || o.AntiRunBias == 0 {
-		t.Fatalf("stuckiOptionsPeachFloyd (swatch comparison) should keep its skin knobs, got %+v", o)
-	}
-	dr := stuckiOptionsFloyd(ColorPipeline{LABDynamicRangeEnabled: true})
-	if !dr.DynamicRange || dr.Kernel != ditherKernelFloydSteinberg || dr.PeachFloyd {
-		t.Fatalf("stuckiOptionsFloyd should stay pure FS, got %+v", dr)
-	}
-}
-
-func TestStuckiPeachFloydFadesKnobs(t *testing.T) {
-	peach := [3]float64{210, 160, 140}
-	if stuckiPeachWeight(peach) < 0.5 {
-		t.Fatalf("fixture should be peachy, weight=%v", stuckiPeachWeight(peach))
-	}
-	gray := [3]float64{128, 128, 128}
-	// Pure Stucki knobs + peach extras can flip; PeachFloyd with fsMix=1 should
-	// force nearest (knobs scaled to 0) — match by dithering a solid peach tile.
-	img := image.NewRGBA(image.Rect(0, 0, 24, 16))
-	for y := 0; y < 16; y++ {
-		for x := 0; x < 24; x++ {
-			img.Set(x, y, color.RGBA{210, 160, 140, 255})
-		}
-	}
-	knobs := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptions{
-		Serpentine: true, ThresholdMod: stuckiThresholdModStrength, AntiRunBias: stuckiAntiRunBias,
-	})
-	hybrid := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptionsPeachFloyd(ColorPipeline{}))
-	fs := FloydSteinbergDither(img, PaletteSamsungDisplay[:])
-	// Hybrid on solid peach should track FS more closely than knobbed Stucki
-	// (hamming distance), not necessarily byte-identical.
-	dist := func(a, b [][]byte) int {
-		n := 0
-		for y := range a {
-			for x := range a[y] {
-				if a[y][x] != b[y][x] {
-					n++
-				}
-			}
-		}
-		return n
-	}
-	if dFS, dKn := dist(hybrid, fs), dist(hybrid, knobs); dFS >= dKn {
-		t.Fatalf("peach hybrid should be closer to FS than knobs: vsFS=%d vsKnobs=%d", dFS, dKn)
-	}
-	_ = gray
-}
-
-func TestInkJoyTwoPaletteUsesFloydSteinberg(t *testing.T) {
-	img := makeLinearGradient(48, 16, color.RGBA{R: 40, G: 40, B: 40, A: 255}, color.RGBA{R: 220, G: 220, B: 220, A: 255})
-	fs := FloydSteinbergDither(img, PaletteInkJoyDisplay[:])
-	via := StuckiTwoPalette(img, PaletteInkJoyDisplay[:], ColorPipeline{}, false, stuckiOptions{
-		Kernel: ditherKernelFloydSteinberg, Serpentine: true,
-	})
-	if !bytesEqualGrid(fs, via) {
-		t.Fatal("StuckiTwoPalette Floyd path should match FloydSteinbergDither")
 	}
 }
 
@@ -594,7 +535,7 @@ func TestNearestColorThresholdModCanDiffer(t *testing.T) {
 	flipped := 0
 	for y := 0; y < 32; y++ {
 		for x := 0; x < 32; x++ {
-			if nearestColorThresholdMod(rgb, rgb, PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength, nil, false, 0, 1) != base {
+			if nearestColorThresholdModPeach(rgb, rgb, stuckiPeachWeight(rgb), PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength) != base {
 				flipped++
 			}
 		}
@@ -620,110 +561,6 @@ func TestStuckiPeachWeightSteepDropOff(t *testing.T) {
 	blue := stuckiPeachWeight([3]float64{120, 140, 190})
 	if blue > 0.1 {
 		t.Fatalf("blue peach weight = %v, want near zero", blue)
-	}
-}
-
-func TestStuckiAntiRunBiasBreaksLocalDominance(t *testing.T) {
-	rgb := [3]float64{210, 160, 140}
-	best := nearestColor(rgb, PaletteInkJoyDisplay[:])
-	out := [][]byte{
-		{byte(best), byte(best), byte(best), byte(best)},
-		{byte(best), byte(best), byte(best), 0},
-	}
-	if got := nearestColorThresholdMod(rgb, rgb, PaletteInkJoyDisplay[:], 2, 1, 0, out, false, 0, 1); got != best {
-		t.Fatalf("without bias want nearest %d, got %d", best, got)
-	}
-	if got := nearestColorThresholdMod(rgb, rgb, PaletteInkJoyDisplay[:], 2, 1, 0, out, false, stuckiAntiRunBias, 1); got == best {
-		t.Fatalf("anti-run bias should flip dominated midtone away from ink %d", best)
-	}
-}
-
-func TestStuckiMaxMonoRunForcesSecond(t *testing.T) {
-	rgb := [3]float64{210, 160, 140}
-	best := nearestColor(rgb, PaletteInkJoyDisplay[:])
-	out := [][]byte{
-		{0, 0, 0, 0, 0},
-		{byte(best), byte(best), byte(best), byte(best), 0},
-	}
-	got := nearestColorThresholdMod(rgb, rgb, PaletteInkJoyDisplay[:], 4, 1, 0, out, false, stuckiAntiRunBias, 1)
-	if got == best {
-		t.Fatalf("run of %d should force second-nearest, still got best %d", stuckiMaxMonoRun, best)
-	}
-	if stuckiScanMonoRun(out, 4, 1, best, false) < stuckiMaxMonoRun {
-		t.Fatalf("fixture run length = %d, want >= %d", stuckiScanMonoRun(out, 4, 1, best, false), stuckiMaxMonoRun)
-	}
-}
-
-func TestStuckiVertMonoRunForcesSecond(t *testing.T) {
-	rgb := [3]float64{210, 160, 140}
-	best := nearestColor(rgb, PaletteInkJoyDisplay[:])
-	out := [][]byte{
-		{0, 0, byte(best)},
-		{0, 0, byte(best)},
-		{0, 0, byte(best)},
-		{0, 0, 0},
-	}
-	got := nearestColorThresholdMod(rgb, rgb, PaletteInkJoyDisplay[:], 2, 3, 0, out, false, stuckiAntiRunBias, 1)
-	if got == best {
-		t.Fatalf("vertical run of %d should force second-nearest, still got best %d", stuckiMaxMonoRun, best)
-	}
-}
-
-func TestStuckiPeachGatingUsesSourceNotDiffused(t *testing.T) {
-	src := [3]float64{210, 160, 140}
-	diffused := [3]float64{240, 220, 40}
-	best := nearestColor(diffused, PaletteInkJoyDisplay[:])
-	out := [][]byte{
-		{byte(best), byte(best), byte(best), byte(best)},
-		{byte(best), byte(best), byte(best), byte(best), byte(best)},
-	}
-	// Long mono run of diffused yellow + source peach → must still break.
-	got := nearestColorThresholdMod(diffused, src, PaletteInkJoyDisplay[:], 4, 1, 0, out, false, stuckiAntiRunBias, 1)
-	if got == best {
-		t.Fatalf("source peach should keep anti-run active despite diffused yellow, got best %d", best)
-	}
-}
-
-func TestStuckiAntiRunCapsPeachBlotchRuns(t *testing.T) {
-	const w, h = 80, 40
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			img.Set(x, y, color.RGBA{R: 210, G: 160, B: 140, A: 255})
-		}
-	}
-	opts := stuckiOptions{
-		Serpentine: true, ThresholdMod: stuckiThresholdModStrength,
-		AntiRunBias: stuckiAntiRunBias, EdgePreserve: stuckiEdgePreserve,
-	}
-	idx := StuckiDither(img, PaletteInkJoyDisplay[:], opts)
-	maxRun := 0
-	for y := 0; y < h; y++ {
-		run := 1
-		for x := 1; x < w; x++ {
-			if idx[y][x] == idx[y][x-1] {
-				run++
-				if run > maxRun {
-					maxRun = run
-				}
-			} else {
-				run = 1
-			}
-		}
-	}
-	if maxRun > stuckiMaxMonoRun*4 {
-		t.Fatalf("peach max mono run %d too long (cap %d)", maxRun, stuckiMaxMonoRun)
-	}
-}
-
-func TestStuckiCausalInkDominance(t *testing.T) {
-	out := [][]byte{
-		{1, 1, 1, 2},
-		{1, 1, 0, 0},
-	}
-	dom := stuckiCausalInkDominance(out, 2, 1, 1, 2, false)
-	if dom < 0.5 {
-		t.Fatalf("expected majority ink-1 dominance, got %v", dom)
 	}
 }
 
@@ -823,4 +660,19 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+func TestMoreColorsThan(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 50, 40))
+	for i := 0; i < len(img.Pix); i += 4 {
+		k := (i / 4) % 6
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(k*40), uint8(255-k*40), 7, 255
+	}
+	if moreColorsThan(img, 6) || UniqueColors(img) != 6 {
+		t.Fatalf("6-colour image: moreColorsThan=true or UniqueColors=%d", UniqueColors(img))
+	}
+	img.Pix[len(img.Pix)-4] = 99 // a seventh colour in the very last pixel
+	if !moreColorsThan(img, 6) {
+		t.Fatal("seventh colour not found")
+	}
 }

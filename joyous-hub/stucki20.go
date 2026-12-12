@@ -111,5 +111,5 @@ func shouldApplyInkAffinityMix(pipe ColorPipeline, img image.Image, flatRGB bool
 	if flatRGB || !pipe.LABInkAffinityMixEnabled || pipe.LABInkAffinityMixStrength <= 0 {
 		return false
 	}
-	return UniqueColors(img) > 6
+	return moreColorsThan(img, 6)
 }

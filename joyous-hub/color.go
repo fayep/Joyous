@@ -122,7 +122,7 @@ func shouldApplyLABProcessing(pipe ColorPipeline, img image.Image, flatRGB bool,
 	if flatRGB || (!pipe.LABChromaEnabled && !pipe.LABHighlightEnabled && !pipe.LABShadowEnabled && !dynamicRange) {
 		return false
 	}
-	return UniqueColors(img) > 6
+	return moreColorsThan(img, 6)
 }
 
 func displayPaletteLABRange(pal [][3]float64) (lo, hi float64) {
