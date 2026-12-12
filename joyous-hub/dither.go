@@ -98,6 +98,15 @@ const stuckiAntiRunRadius = 3
 // forcing created teal/peach vitiligo regions with sharp borders.
 const stuckiMaxMonoRun = 3
 
+// renderVersion stamps the hub's render cache (10", 13" and 28.5" renders).
+// Bump it in any change that alters rendered output: dither, palettes,
+// sharpening, scaling, tone mapping. Startup clears the cache when the stamp
+// differs. Don't bump it for changes that leave renders identical, so a plain
+// release keeps its cache.
+//
+//	2: colour edge-enhanced error diffusion (ColorDetail, ColorEdges)
+const renderVersion = 2
+
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
 const (

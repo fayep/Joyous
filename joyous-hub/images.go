@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,6 +120,26 @@ func (s *ImageStore) colorPipelineForMetaOverride(meta ImageMeta, override []Pal
 		pipe.InkJoyDisplay = p
 	}
 	return pipe
+}
+
+const renderVersionFile = ".render-version"
+
+// EnsureRenderVersion clears the render cache when it was filled by a build
+// with a different renderVersion, then stamps it. It reports whether it
+// cleared anything. A missing stamp counts as stale.
+func (s *ImageStore) EnsureRenderVersion() (bool, error) {
+	want := strconv.Itoa(renderVersion)
+	stamp := filepath.Join(s.cacheDir(), renderVersionFile)
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == want {
+		return false, nil
+	}
+	if err := s.ClearBinCache(); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(s.cacheDir(), 0o755); err != nil {
+		return true, err
+	}
+	return true, writeFileAtomic(stamp, []byte(want+"\n"), 0o644)
 }
 
 // ClearDeviceBinCache removes cached .bin renders for one device's palette
@@ -1423,6 +1444,9 @@ func (s *ImageStore) evictCache() {
 	var files []cacheEntry
 	var total int64
 	for _, e := range entries {
+		if e.Name() == renderVersionFile {
+			continue
+		}
 		fi, err := e.Info()
 		if err != nil {
 			continue
