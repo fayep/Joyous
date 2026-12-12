@@ -34,7 +34,7 @@ type gamutLUT [gamutLBins][gamutHBins]float64
 var gamutLUTCache sync.Map // palette key -> *gamutLUT
 
 func gamutLUTFor(pal [][3]float64) *gamutLUT {
-	var key [6][3]float64
+	var key [8][3]float64 // zero-padded; len(pal) is 6 or 8 (see applyHighlightRolloff)
 	copy(key[:], pal)
 	if v, ok := gamutLUTCache.Load(key); ok {
 		return v.(*gamutLUT)
@@ -137,10 +137,11 @@ func (lut *gamutLUT) at(l float64, h int) float64 {
 // white in hard-edged islands; pulling it towards its cusp instead browned the
 // whole sunset sky.
 //
-// Only for the six-ink colour panels (Samsung, InkJoy): the reMarkable's
-// greys have no chroma to roll off into.
+// Only for the colour panels: six inks (Samsung, 10" and 13" InkJoy) or
+// eight (28.5": adds a dark orange and a light olive). The reMarkable's greys
+// have no chroma to roll off into.
 func applyHighlightRolloff(img image.Image, pal [][3]float64) image.Image {
-	if len(pal) != 6 {
+	if len(pal) != 6 && len(pal) != 8 {
 		return img
 	}
 	lut := gamutLUTFor(pal)

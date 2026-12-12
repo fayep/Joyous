@@ -48,7 +48,17 @@ func TestHighlightRolloffTargetsBrightYellows(t *testing.T) {
 	}
 }
 
-// Greyscale and other non-six-ink palettes pass through untouched.
+// The 28.5"'s eight inks get the roll-off too.
+func TestHighlightRolloffEightInks(t *testing.T) {
+	pal := paletteInkJoy28Display[:]
+	white := srgbToLAB(unitRGB(pal[1]))[0]
+	glow, got := rolloffOne(t, pal, [3]float64{white - 3, -2, 85})
+	if c0, c1 := math.Hypot(glow[1], glow[2]), math.Hypot(got[1], got[2]); c1 >= c0-10 {
+		t.Fatalf("28.5\" bright yellow chroma %.1f -> %.1f: want it compressed", c0, c1)
+	}
+}
+
+// Greyscale and other palettes pass through untouched.
 func TestHighlightRolloffSkipsOtherPalettes(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	img.SetRGBA(0, 0, color.RGBA{255, 240, 60, 255})
