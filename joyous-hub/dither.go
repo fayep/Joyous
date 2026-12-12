@@ -772,30 +772,29 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	var lum [][]float64
 	if opts.EdgePreserve > 0 {
 		lum = make([][]float64, h)
-		for y := range h {
-			lum[y] = make([]float64, w)
-		}
 	}
-	// One Pix pass: load error buffer, source RGB for peach gating, optional luminance.
-	srcRGB := make([][][3]float64, h)
-	for y := range h {
-		srcRGB[y] = make([][3]float64, w)
-		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		for x := range w {
-			i := x * 4
-			r := float64(row[i])
-			g := float64(row[i+1])
-			bv := float64(row[i+2])
-			srcRGB[y][x] = [3]float64{r, g, bv}
-			base := (x + 2) * 3
-			buf[y+2][base] = r
-			buf[y+2][base+1] = g
-			buf[y+2][base+2] = bv
+	// Load the error buffer and optional luminance from Pix, rows in parallel.
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
 			if lum != nil {
-				lum[y][x] = 0.2126*r + 0.7152*g + 0.0722*bv
+				lum[y] = make([]float64, w)
+			}
+			for x := range w {
+				i := x * 4
+				r := float64(row[i])
+				g := float64(row[i+1])
+				bv := float64(row[i+2])
+				base := (x + 2) * 3
+				buf[y+2][base] = r
+				buf[y+2][base+1] = g
+				buf[y+2][base+2] = bv
+				if lum != nil {
+					lum[y][x] = 0.2126*r + 0.7152*g + 0.0722*bv
+				}
 			}
 		}
-	}
+	})
 
 	// The source pixel's LAB only feeds the peach weight and never changes
 	// during the dither, so convert each pixel once up front (batched and in
@@ -821,12 +820,10 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	if opts.ColorDetail > 0 {
 		detail = colorDetailGrid(clean, stuckiColorDetailSigma)
 	}
-	var edgeRGB [][][3]float64
-	if opts.ColorEdges && lum != nil {
-		edgeRGB = srcRGB
-		if clean != src {
-			edgeRGB = rgbGrid(clean)
-		}
+	ec := &stuckiEdgeCtx{lum: lum, preserve: opts.EdgePreserve, h: h, w: w}
+	if opts.ColorEdges && lum != nil && opts.EdgePreserve > 0 {
+		ec.img = clean
+		ec.smooth = stuckiSmoothTaps(clean, lum)
 	}
 
 	out := make([][]byte, h)
@@ -846,11 +843,10 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				d := detail[y][x]
 				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
 			}
-			idx := nearestColorThresholdModPeach(pick, srcRGB[y][x], peachW[y][x], palette, x, y, opts.ThresholdMod)
+			idx := nearestColorThresholdModPeach(pick, rgbaPixel(src, x, y), peachW[y][x], palette, x, y, opts.ThresholdMod)
 			out[y][x] = byte(idx)
-			stuckiSpreadError(buf, lum, edgeRGB, h, w, by, x+2, x, y,
-				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2],
-				rtl, opts.EdgePreserve)
+			stuckiSpreadError(buf, ec, by, x+2, x, y,
+				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2], rtl)
 		}
 		if rtl {
 			for x := w - 1; x >= 0; x-- {
@@ -865,25 +861,109 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	return out
 }
 
+// rgbaPixel reads pixel (x, y) (relative to img's bounds) as float RGB.
+func rgbaPixel(img *image.RGBA, x, y int) [3]float64 {
+	b := img.Bounds()
+	i := img.PixOffset(b.Min.X+x, b.Min.Y+y)
+	p := img.Pix[i : i+3 : i+3]
+	return [3]float64{float64(p[0]), float64(p[1]), float64(p[2])}
+}
+
+// stuckiEdgeCtx is what error spreading needs for edge preservation.
+type stuckiEdgeCtx struct {
+	lum      [][]float64
+	img      *image.RGBA // colour edges measured here (nil: luminance only)
+	smooth   [][]uint16  // per pixel: tap offsets known to be smooth (see stuckiSmoothTaps)
+	preserve float64
+	h, w     int
+}
+
+// stuckiTapBit indexes the 14 neighbour offsets either serpentine direction's
+// Stucki taps can reach: dy=0, dx∈{-2,-1,1,2}; dy=1,2, dx∈-2..2.
+func stuckiTapBit(dy, dx int) uint16 {
+	if dy == 0 {
+		if dx < 0 {
+			return 1 << (dx + 2)
+		}
+		return 1 << (dx + 1)
+	}
+	return 1 << (4 + (dy-1)*5 + dx + 2)
+}
+
+// stuckiSmoothTaps precomputes, rows in parallel, which neighbour taps of
+// each pixel are smooth (colour and luminance differences both within
+// stuckiEdgeSoft: full error transfer), so the serial diffusion loop only
+// does the attenuation maths across real edges. Same decisions as
+// stuckiColorEdgeAttenuation's fast path.
+func stuckiSmoothTaps(img *image.RGBA, lum [][]float64) [][]uint16 {
+	h := len(lum)
+	if h == 0 {
+		return nil
+	}
+	w := len(lum[0])
+	out := make([][]uint16, h)
+	const soft2 = stuckiEdgeSoft * stuckiEdgeSoft
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			out[y] = make([]uint16, w)
+			for x := range w {
+				c := rgbaPixel(img, x, y)
+				cl := lum[y][x]
+				var m uint16
+				for dy := 0; dy <= 2; dy++ {
+					ny := y + dy
+					if ny >= h {
+						break
+					}
+					for dx := -2; dx <= 2; dx++ {
+						if dy == 0 && dx == 0 {
+							continue
+						}
+						nx := x + dx
+						if nx < 0 || nx >= w {
+							continue
+						}
+						n := rgbaPixel(img, nx, ny)
+						dr, dg, db := c[0]-n[0], c[1]-n[1], c[2]-n[2]
+						l := cl - lum[ny][nx]
+						if (dr*dr+dg*dg+db*db)/3 <= soft2 && l <= stuckiEdgeSoft && l >= -stuckiEdgeSoft {
+							m |= stuckiTapBit(dy, dx)
+						}
+					}
+				}
+				out[y][x] = m
+			}
+		}
+	})
+	return out
+}
+
 // stuckiSpreadError distributes quantization error over the Stucki taps,
-// attenuated across edges when edgePreserve > 0.
-func stuckiSpreadError(buf [][]float64, lum [][]float64, edgeRGB [][][3]float64, h, w, by, xc, cx, cy int, er, eg, eb float64, rtl bool, edgePreserve float64) {
+// attenuated across edges when ec.preserve > 0.
+func stuckiSpreadError(buf [][]float64, ec *stuckiEdgeCtx, by, xc, cx, cy int, er, eg, eb float64, rtl bool) {
 	const sA, sB, sC, sD = 8.0 / 42, 4.0 / 42, 2.0 / 42, 1.0 / 42
+	h, w := ec.h, ec.w
 	centerLum := 0.0
-	if lum != nil {
-		centerLum = lum[cy][cx]
+	if ec.lum != nil {
+		centerLum = ec.lum[cy][cx]
+	}
+	var smooth uint16
+	if ec.smooth != nil {
+		smooth = ec.smooth[cy][cx]
 	}
 	addErr := func(ry, rx int, wt float64) {
 		if ry >= h+4 || rx < 0 || rx >= w+4 {
 			return
 		}
-		if lum != nil && edgePreserve > 0 {
+		if ec.lum != nil && ec.preserve > 0 {
 			nx, ny := rx-2, ry-2
 			if nx >= 0 && nx < w && ny >= 0 && ny < h {
-				if edgeRGB != nil {
-					wt *= stuckiColorEdgeAttenuation(edgeRGB[cy][cx], edgeRGB[ny][nx], centerLum, lum[ny][nx], edgePreserve)
+				if ec.img != nil {
+					if smooth&stuckiTapBit(ny-cy, nx-cx) == 0 {
+						wt *= stuckiColorEdgeAttenuation(rgbaPixel(ec.img, cx, cy), rgbaPixel(ec.img, nx, ny), centerLum, ec.lum[ny][nx], ec.preserve)
+					}
 				} else {
-					wt *= stuckiEdgeAttenuation(centerLum, lum[ny][nx], edgePreserve)
+					wt *= stuckiEdgeAttenuation(centerLum, ec.lum[ny][nx], ec.preserve)
 				}
 			}
 		}
@@ -1894,18 +1974,5 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 			}
 		}
 	})
-	return out
-}
-
-func rgbGrid(img *image.RGBA) [][][3]float64 {
-	b := img.Bounds()
-	out := make([][][3]float64, b.Dy())
-	for y := range out {
-		row := img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):]
-		out[y] = make([][3]float64, b.Dx())
-		for x := range out[y] {
-			out[y][x] = [3]float64{float64(row[x*4]), float64(row[x*4+1]), float64(row[x*4+2])}
-		}
-	}
 	return out
 }
