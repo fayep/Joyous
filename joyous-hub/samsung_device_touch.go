@@ -25,6 +25,13 @@ func applySamsungDeviceTouch(hub *Hub, deviceID string, body protocol.DeviceTouc
 			return
 		}
 		if body.ClientIP != dev.IP {
+			// Only the frame answers MDC. Anything else fetching its cache
+			// (a browser or curl via the router/proxy) must not become the
+			// push target.
+			if !samsungIPLooksLikeFrame(body.ClientIP) {
+				logOutbound("device.touch ignore client_ip=%s device=%s (no MDC there; not the frame)", body.ClientIP, deviceID)
+				return
+			}
 			hub.devices.UpdateSamsungIP(dev.ID, body.ClientIP)
 			logOutbound("device.touch learned ip=%s was=%s device=%s", body.ClientIP, dev.IP, deviceID)
 		}
@@ -88,4 +95,10 @@ func rescheduleSamsungSleepAfterPull(hub *Hub, dev *Device, ip string) {
 		logOutbound("mdc sleep after pull ok ip=%s", ip)
 		// sleepSamsungDisplay already recorded sleep / sticky state.
 	}(seq)
+}
+
+// samsungIPLooksLikeFrame reports whether ip answers as a Samsung MDC endpoint.
+// It is a var so tests can stub the network probe.
+var samsungIPLooksLikeFrame = func(ip string) bool {
+	return classifyMDCTarget(ip, 1500*time.Millisecond) == mdcTargetLive
 }

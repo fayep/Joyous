@@ -26,7 +26,39 @@ func TestApplySamsungDeviceTouchIgnoresHubClientIP(t *testing.T) {
 	}
 }
 
+// stubSamsungFrameProbe makes samsungIPLooksLikeFrame answer from frames
+// instead of dialling the network.
+func stubSamsungFrameProbe(t *testing.T, frames ...string) {
+	t.Helper()
+	old := samsungIPLooksLikeFrame
+	samsungIPLooksLikeFrame = func(ip string) bool {
+		for _, f := range frames {
+			if ip == f {
+				return true
+			}
+		}
+		return false
+	}
+	t.Cleanup(func() { samsungIPLooksLikeFrame = old })
+}
+
+// A browser or curl fetching the frame's cache through the router (12 Dec
+// 2026: 192.168.51.1) must not become the push target.
+func TestApplySamsungDeviceTouchIgnoresNonFrameClient(t *testing.T) {
+	stubSamsungFrameProbe(t, "192.168.50.221")
+	h := buildTestHub(t)
+	d := h.devices.UpsertSamsung(SSDPDevice{IP: "192.168.50.221", Server: "Samsung MDC"})
+
+	applySamsungDeviceTouch(h, d.ID, protocol.DeviceTouchBody{Action: "png", ClientIP: "192.168.51.1"})
+
+	got, _ := h.devices.Get(d.ID)
+	if got.IP != "192.168.50.221" {
+		t.Fatalf("IP overwritten by a non-frame client: got %q", got.IP)
+	}
+}
+
 func TestApplySamsungDeviceTouchLearnsClientIP(t *testing.T) {
+	stubSamsungFrameProbe(t, "192.168.50.221")
 	h := buildTestHub(t)
 	d := h.devices.UpsertSamsung(SSDPDevice{IP: "192.168.50.108", Server: "Samsung MDC"})
 	h.devices.mu.Lock()

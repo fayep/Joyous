@@ -349,6 +349,9 @@ func ensureMDCAwakeForPush(ctx context.Context, ip, pin, wifiMAC string, deepSle
 	if pin == "" {
 		pin = defaultMDCPin
 	}
+	if err := waitOutRecentSleep(ctx, ip); err != nil {
+		return err
+	}
 	switch classifyMDCTarget(ip, 800*time.Millisecond) {
 	case mdcTargetLive:
 		if mdcSessionOK(ip, pin) {
@@ -469,6 +472,7 @@ func SendMDCSleepWithBatteryCheck(ip, pin string) (MDCBatteryResult, error) {
 		return result, err
 	}
 	logOutbound("mdc sleep_now ok ip=%s resp=%q", ip, resp)
+	noteMDCSleepSent(ip)
 	return result, nil
 }
 
@@ -1109,4 +1113,60 @@ func sendWoL(mac, frameIP string) {
 		return
 	}
 	logOutbound("wol sent mac=%s broadcast=%s", mac, bc)
+}
+
+// After sleep_now the frame keeps answering MDC for several seconds while it
+// shuts down. A push in that window is downloaded ("Successful") but never
+// drawn, and the frame then finishes going to sleep on the old image (12 Dec
+// 2026: Malmsmead sent 6s after a sleep-after-pull stayed on Speke's Mill).
+// So a push within mdcSleepSettleWindow of a sleep waits until the frame has
+// actually dropped off the network, then wakes it the normal way.
+var (
+	mdcSleepSettleWindow = 45 * time.Second
+	mdcSleepSettlePoll   = time.Second
+	mdcLastSleepMu       sync.Mutex
+	mdcLastSleep         = map[string]time.Time{}
+)
+
+func noteMDCSleepSent(ip string) {
+	mdcLastSleepMu.Lock()
+	mdcLastSleep[ip] = time.Now()
+	mdcLastSleepMu.Unlock()
+}
+
+func mdcSleepSentAt(ip string) time.Time {
+	mdcLastSleepMu.Lock()
+	defer mdcLastSleepMu.Unlock()
+	return mdcLastSleep[ip]
+}
+
+// mdcFrameAnswers is a var so tests can stub the network probe.
+var mdcFrameAnswers = func(ip string) bool {
+	return classifyMDCTarget(ip, 800*time.Millisecond) == mdcTargetLive
+}
+
+// waitOutRecentSleep blocks while a recently slept frame is still answering
+// MDC, until it stops (asleep: the wake path takes over) or the settle window
+// ends (it ignored the sleep and is simply awake).
+func waitOutRecentSleep(ctx context.Context, ip string) error {
+	at := mdcSleepSentAt(ip)
+	if at.IsZero() {
+		return nil
+	}
+	deadline := at.Add(mdcSleepSettleWindow)
+	if !time.Now().Before(deadline) {
+		return nil
+	}
+	logOutbound("mdc push ip=%s: sleep sent %s ago, waiting for the frame to finish sleeping", ip, time.Since(at).Round(time.Second))
+	for time.Now().Before(deadline) {
+		if !mdcFrameAnswers(ip) {
+			logOutbound("mdc push ip=%s: frame asleep after %s, waking", ip, time.Since(at).Round(time.Second))
+			return nil
+		}
+		if err := sleepCtx(ctx, mdcSleepSettlePoll); err != nil {
+			return err
+		}
+	}
+	logOutbound("mdc push ip=%s: frame still up %s after sleep, pushing", ip, mdcSleepSettleWindow)
+	return nil
 }
