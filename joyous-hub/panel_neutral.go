@@ -18,7 +18,7 @@ func adaptToPanelNeutral(img image.Image, displayPalette [][3]float64) image.Ima
 	if span <= 0 {
 		return img
 	}
-	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		t := (lab[0] - black[0]) / span
 		t = max(0, min(1, t))
 		lab[1] += black[1] + t*(white[1]-black[1])

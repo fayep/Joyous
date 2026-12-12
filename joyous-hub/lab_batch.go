@@ -199,6 +199,17 @@ func labMapImage(img image.Image, fn func(x, y int, lab *[3]float64) bool) *imag
 // labRowsParallel calls fn with each row's LAB, rows spread across workers;
 // fn must only touch state for its own row.
 func labRowsParallel(img image.Image, fn func(y int, lab [][3]float64)) {
+	if li, ok := img.(*labImage); ok {
+		w := li.rect.Dx()
+		parallelRows(li.rect.Dy(), func(y0, y1 int) {
+			row := make([][3]float64, w)
+			for yy := y0; yy < y1; yy++ {
+				copy(row, li.lab[yy*w:(yy+1)*w])
+				fn(li.rect.Min.Y+yy, row)
+			}
+		})
+		return
+	}
 	b := img.Bounds()
 	parallelRows(b.Dy(), func(y0, y1 int) {
 		var s labScratch
@@ -215,6 +226,15 @@ func labRowsParallel(img image.Image, fn func(y int, lab [][3]float64)) {
 
 // labRows calls fn with each row's LAB, top to bottom, on the calling goroutine.
 func labRows(img image.Image, fn func(y int, lab [][3]float64)) {
+	if li, ok := img.(*labImage); ok {
+		w := li.rect.Dx()
+		row := make([][3]float64, w)
+		for yy := range li.rect.Dy() {
+			copy(row, li.lab[yy*w:(yy+1)*w])
+			fn(li.rect.Min.Y+yy, row)
+		}
+		return
+	}
 	b := img.Bounds()
 	var s labScratch
 	px := make([][4]uint8, b.Dx())
@@ -234,6 +254,9 @@ type labGrid struct {
 }
 
 func newLabGrid(img image.Image) *labGrid {
+	if li, ok := img.(*labImage); ok {
+		return &labGrid{rect: li.rect, lab: li.lab} // shared: callers only read
+	}
 	b := img.Bounds()
 	g := &labGrid{rect: b, lab: make([][3]float64, b.Dx()*b.Dy())}
 	labRowsParallel(img, func(y int, row [][3]float64) {
@@ -245,7 +268,10 @@ func newLabGrid(img image.Image) *labGrid {
 // labMapGrid is labMapImage for an img whose LAB is already in g (from
 // newLabGrid(img)): fn sees the same values labMapImage would compute, without
 // converting the image a second time.
-func labMapGrid(img image.Image, g *labGrid, fn func(x, y int, lab *[3]float64) bool) *image.RGBA {
+func labMapGrid(img image.Image, g *labGrid, fn func(x, y int, lab *[3]float64) bool) image.Image {
+	if li, ok := img.(*labImage); ok {
+		return li.mapped(fn)
+	}
 	b := img.Bounds()
 	out := image.NewRGBA(b)
 	w := b.Dx()
