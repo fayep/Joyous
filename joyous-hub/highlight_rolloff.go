@@ -3,179 +3,104 @@ package main
 import (
 	"image"
 	"math"
-	"sync"
 )
 
-// Highlight roll-off: soft gamut compression in the bright end.
+// Gamut compression before the dither, hue-preserving, where it helps.
 //
-// The panel's brightest colours are mixes of white and yellow ink (yellow is
-// nearly as light as white on every panel), so a bright, saturated glow (a
-// sunset sun's halo) lies far outside what the dither can mix. Every such
-// pixel clipped to solid yellow ink, leaving a flat yellow band between the
-// white disc and the sky: solarisation (Symonds Yat, Dec 2026). Here chroma
-// above rolloffKnee of the panel's reachable chroma at that L*/hue is
-// compressed smoothly into it, so the glow fades white -> pale yellow ->
-// yellow instead. Only the bright end (within rolloffZone L* of panel white)
-// is touched; darker saturated colours keep clipping as before.
+// Colours the inks can't mix are otherwise left to the error diffusion, which
+// clips in RGB and so shifts hue along with chroma. Two places that hurts:
+//
+//   - Skin: asked for a light peach more saturated than the inks reach at that
+//     L* (the only red ink is dark), the dither slid it towards yellow (hue
+//     57-69° -> 68-87°), so everyone looked olive. In people photos, skin hues
+//     are compressed half way: full compression greyed skin and turned lips
+//     bluish; half keeps warmth and undoes most of the yellow shift.
+//   - Bright yellows near panel white: a sunset halo clipped to a flat band of
+//     solid yellow ink (Symonds Yat). Hues whose most saturated mix lies near
+//     white (the yellows) are compressed fully there.
+//
+// Everything else keeps clipping: blue skies and saturated reds look more
+// vivid clipped than compressed (Instow Quay, Golden Gate went grey).
 const (
-	rolloffKnee     = 0.6  // fraction of reachable chroma left untouched
-	rolloffZoneFull = 8.0  // L* below panel white where roll-off is full
-	rolloffZoneOff  = 22.0 // L* below panel white where it fades out
-	rolloffCuspFull = 6.0  // hue's cusp within this L* of white: full roll-off
-	rolloffCuspOff  = 14.0 // ... beyond this: none (orange, red, blue, green)
-	gamutLBins      = 101  // L* 0..100
-	gamutHBins      = 180  // 2° hue bins
+	gamutKnee = 0.65
+
+	gamutHighlightFull = 8.0  // L* below panel white: full roll-off
+	gamutHighlightOff  = 22.0 // L* below panel white: none
+	gamutCuspFull      = 6.0  // hue's cusp within this L* of white: full roll-off
+	gamutCuspOff       = 14.0 // ... beyond this: none (orange, red, blue, green)
+
+	gamutSkinStrength = 0.5
+	gamutSkinHueLo    = 25.0 // skin hue band (degrees, from the panel grey axis)
+	gamutSkinHueHi    = 85.0
+	gamutSkinHueFade  = 15.0
 )
 
-// gamutLUT is the max chroma the dither can reach per (L*, hue) bin: the
-// convex hull of the inks in the RGB space the error diffusion averages in.
-type gamutLUT [gamutLBins][gamutHBins]float64
-
-var gamutLUTCache sync.Map // palette key -> *gamutLUT
-
-func gamutLUTFor(pal [][3]float64) *gamutLUT {
-	var key [8][3]float64 // zero-padded; len(pal) is 6 or 8 (see applyHighlightRolloff)
-	copy(key[:], pal)
-	if v, ok := gamutLUTCache.Load(key); ok {
-		return v.(*gamutLUT)
-	}
-	lut := &gamutLUT{}
-	n := len(pal)
-	const steps = 16
-	w := make([]int, n)
-	var rec func(i, left int)
-	add := func() {
-		var rgb [3]float64
-		for k := range n {
-			f := float64(w[k]) / steps
-			rgb[0] += f * pal[k][0]
-			rgb[1] += f * pal[k][1]
-			rgb[2] += f * pal[k][2]
-		}
-		lab := srgbToLAB(unitRGB(rgb))
-		li := int(math.Round(lab[0]))
-		if li < 0 || li >= gamutLBins {
-			return
-		}
-		c := math.Hypot(lab[1], lab[2])
-		hi := hueBin(lab[1], lab[2])
-		if c > lut[li][hi] {
-			lut[li][hi] = c
-		}
-	}
-	rec = func(i, left int) {
-		if i == n-1 {
-			w[i] = left
-			add()
-			return
-		}
-		for v := 0; v <= left; v++ {
-			w[i] = v
-			rec(i+1, left-v)
-		}
-	}
-	rec(0, steps)
-	// Fill sparse bins: the hull is convex, so take the max over a small
-	// neighbourhood (±2 L*, ±3 hue bins) as the reachable chroma.
-	var out gamutLUT
-	for l := range gamutLBins {
-		for h := range gamutHBins {
-			m := 0.0
-			for dl := -2; dl <= 2; dl++ {
-				ll := l + dl
-				if ll < 0 || ll >= gamutLBins {
-					continue
-				}
-				for dh := -3; dh <= 3; dh++ {
-					m = max(m, lut[ll][(h+dh+gamutHBins)%gamutHBins])
-				}
-			}
-			out[l][h] = m
-		}
-	}
-	gamutLUTCache.Store(key, &out)
-	return &out
-}
-
-func hueBin(a, b float64) int {
-	h := math.Atan2(b, a) * 180 / math.Pi
-	if h < 0 {
-		h += 360
-	}
-	return int(h/2) % gamutHBins
+func smoothstep01(t float64) float64 {
+	t = max(0, min(1, t))
+	return t * t * (3 - 2*t)
 }
 
 // gamutCusp returns, per hue bin, the L* at which the palette reaches its
-// most saturated colour (the cusp).
-func gamutCusp(lut *gamutLUT) [gamutHBins]float64 {
+// most saturated colour.
+func gamutCusp(g *gamutLUT) [gamutHBins]float64 {
 	var cusp [gamutHBins]float64
 	for h := range gamutHBins {
 		best := -1.0
 		for l := range gamutLBins {
-			if lut[l][h] > best {
-				best, cusp[h] = lut[l][h], float64(l)
+			if g.c[l][h] > best {
+				best, cusp[h] = g.c[l][h], float64(l)
 			}
 		}
 	}
 	return cusp
 }
 
-func (lut *gamutLUT) at(l float64, h int) float64 {
-	li := int(math.Round(l))
-	if li < 0 || li >= gamutLBins {
-		return 0
-	}
-	return lut[li][h]
+func skinHueWeight(h int) float64 {
+	deg := float64(h)*2 + 1
+	return smoothstep01((deg-(gamutSkinHueLo-gamutSkinHueFade))/gamutSkinHueFade) *
+		smoothstep01(((gamutSkinHueHi+gamutSkinHueFade)-deg)/gamutSkinHueFade)
 }
 
-// applyHighlightRolloff compresses out-of-reach chroma in the bright end of
-// img (already in panel L* range) into what the palette can mix, at constant
-// L*, for hues the panel can mix brightly (those whose cusp, their most
-// saturated mix, lies near white: the yellows, since yellow ink is nearly as
-// light as white). Other hues are left to clip as before: bright orange has no
-// bright mix (red ink is dark), and desaturating it at constant L* paled it to
-// white in hard-edged islands; pulling it towards its cusp instead browned the
-// whole sunset sky.
-//
-// Only for the colour panels: six inks (Samsung, 10" and 13" InkJoy) or
-// eight (28.5": adds a dark orange and a light olive). The reMarkable's greys
-// have no chroma to roll off into.
-func applyHighlightRolloff(img image.Image, pal [][3]float64) image.Image {
+// applyHighlightRolloff compresses out-of-gamut chroma (see above) in img,
+// already in panel L* range and on the panel grey axis. people enables the
+// skin-hue correction. Colour panels only: six inks (Samsung, 10" and 13"
+// InkJoy) or eight (28.5"); the reMarkable's greys have nothing to compress.
+func applyHighlightRolloff(img image.Image, pal [][3]float64, people bool) image.Image {
 	if len(pal) != 6 && len(pal) != 8 {
 		return img
 	}
-	lut := gamutLUTFor(pal)
-	cusp := gamutCusp(lut)
-	white := srgbToLAB(unitRGB(pal[1]))[0]
-	var hueW [gamutHBins]float64
+	g := gamutLUTFor(pal)
+	cusp := gamutCusp(g)
+	var hiHue, skinHue [gamutHBins]float64
 	for h := range gamutHBins {
-		hueW[h] = smoothstep01((cusp[h] - (white - rolloffCuspOff)) / (rolloffCuspOff - rolloffCuspFull))
+		hiHue[h] = smoothstep01((cusp[h] - (g.whiteL - gamutCuspOff)) / (gamutCuspOff - gamutCuspFull))
+		if people {
+			skinHue[h] = gamutSkinStrength * skinHueWeight(h)
+		}
 	}
 	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
-		w := smoothstep01((lab[0] - (white - rolloffZoneOff)) / (rolloffZoneOff - rolloffZoneFull))
-		if w <= 0 {
+		c, h, da, db := g.polar(*lab)
+		if c < 0.5 {
 			return false
 		}
-		h := hueBin(lab[1], lab[2])
-		if w *= hueW[h]; w <= 0 {
+		hw := smoothstep01((lab[0] - (g.whiteL - gamutHighlightOff)) / (gamutHighlightOff - gamutHighlightFull))
+		str := max(hw*hiHue[h], skinHue[h])
+		if str <= 0 {
 			return false
 		}
-		c := math.Hypot(lab[1], lab[2])
-		cmax := lut.at(lab[0], h)
-		knee := rolloffKnee * cmax
-		if c <= knee || cmax <= 0 {
+		cmax := g.at(lab[0], h)
+		knee := gamutKnee * cmax
+		if c <= knee {
 			return false
 		}
-		span := cmax - knee
-		cc := knee + span*(1-math.Exp(-(c-knee)/span))
-		s := (c + w*(cc-c)) / c
-		lab[1] *= s
-		lab[2] *= s
+		cc := knee
+		if span := cmax - knee; span > 1e-6 {
+			cc = knee + span*(1-math.Exp(-(c-knee)/span))
+		}
+		s := (c + str*(cc-c)) / c
+		na, nb := lab[1]-da, lab[2]-db
+		lab[1] = na + da*s
+		lab[2] = nb + db*s
 		return true
 	})
-}
-
-func smoothstep01(t float64) float64 {
-	t = max(0, min(1, t))
-	return t * t * (3 - 2*t)
 }
