@@ -25,7 +25,7 @@ func shouldSharpen(pipe ColorPipeline, img image.Image, flatRGB bool) bool {
 	if !pipe.SharpenEnabled || pipe.SharpenAmount <= 0 || pipe.SharpenRadius <= 0 || flatRGB {
 		return false
 	}
-	return UniqueColors(img) > 6
+	return moreColorsThan(img, 6)
 }
 
 // sharpenL applies an unsharp mask to CIELAB lightness only, at the image's
@@ -49,7 +49,7 @@ func sharpenL(img image.Image, amount, sigma, thresholdL float64) image.Image {
 		l[i] = float32(p[0])
 	}
 	blur := gaussianBlurPlane(l, w, h, sigma)
-	return labMapImage(img, func(x, y int, lab *[3]float64) bool {
+	return labMapGrid(img, labs, func(x, y int, lab *[3]float64) bool {
 		i := (y-b.Min.Y)*w + (x - b.Min.X)
 		d := float64(l[i] - blur[i])
 		mag := math.Abs(d) - thresholdL

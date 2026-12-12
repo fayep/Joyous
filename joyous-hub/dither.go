@@ -740,6 +740,33 @@ func MakeClockWipe(w, h int) [][]byte {
 }
 
 // UniqueColors counts the number of distinct RGB colors in the image.
+// moreColorsThan reports whether img has more than n distinct RGB colours,
+// stopping as soon as it finds n+1: the pipeline only asks "is this a photo,
+// not a flat graphic?" (n = 6), and counting every colour of a 3.7MP image
+// in a map, up to four times per render, cost ~0.3s on m1ni.
+func moreColorsThan(img image.Image, n int) bool {
+	seen := make(map[uint32]struct{}, n+1)
+	b := img.Bounds()
+	rgba, _ := img.(*image.RGBA)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			var key uint32
+			if rgba != nil {
+				i := rgba.PixOffset(x, y)
+				key = uint32(rgba.Pix[i])<<16 | uint32(rgba.Pix[i+1])<<8 | uint32(rgba.Pix[i+2])
+			} else {
+				r, g, bv, _ := img.At(x, y).RGBA()
+				key = (r>>8)<<16 | (g>>8)<<8 | (bv >> 8)
+			}
+			seen[key] = struct{}{}
+			if len(seen) > n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func UniqueColors(img image.Image) int {
 	seen := make(map[uint32]struct{})
 	b := img.Bounds()
@@ -1335,7 +1362,9 @@ func ApplyLABProcessing(img image.Image, pipe ColorPipeline, displayPalette [][3
 // N stops up from black, which StuckiTwoPalette stretches to the full panel
 // range after ray (remapRayDRSpan).
 func applyLABDynamicRangeFit(img image.Image, pipe ColorPipeline, outLoL, outHiL float64) image.Image {
-	inLoL, inHiL := luminancePercentiles(img, 0.01, 0.99)
+	// One LAB conversion serves both the percentiles and the mapping.
+	labs := newLabGrid(img)
+	inLoL, inHiL := luminancePercentilesGrid(labs, 0.01, 0.99)
 	if inHiL-inLoL < 0.5 {
 		inHiL = inLoL + 0.5
 	}
@@ -1350,29 +1379,32 @@ func applyLABDynamicRangeFit(img image.Image, pipe ColorPipeline, outLoL, outHiL
 		outLoL, outHiL = 12, 75
 	}
 
-	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
+	return labMapGrid(img, labs, func(_, _ int, lab *[3]float64) bool {
 		lab[0] = mapLABDynamicRange(lab[0], inLoL, inHiL, outLoL, outHiL, stops, pipe.LABDynamicRangeFromBlack)
 		return true
 	})
 }
 
 func luminancePercentiles(img image.Image, loPct, hiPct float64) (loL, hiL float64) {
+	return luminancePercentilesGrid(newLabGrid(img), loPct, hiPct)
+}
+
+// luminancePercentilesGrid is luminancePercentiles on an image's LAB grid.
+func luminancePercentilesGrid(g *labGrid, loPct, hiPct float64) (loL, hiL float64) {
 	const scale = 10
 	const bins = 1001
 	hist := make([]int, bins)
 	total := 0
-	labRows(img, func(_ int, row [][3]float64) {
-		for _, lab := range row {
-			bin := int(lab[0] * scale)
-			if bin < 0 {
-				bin = 0
-			} else if bin >= bins {
-				bin = bins - 1
-			}
-			hist[bin]++
-			total++
+	for _, lab := range g.lab {
+		bin := int(lab[0] * scale)
+		if bin < 0 {
+			bin = 0
+		} else if bin >= bins {
+			bin = bins - 1
 		}
-	})
+		hist[bin]++
+		total++
+	}
 	if total == 0 {
 		return 0, 100
 	}

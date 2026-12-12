@@ -242,6 +242,41 @@ func newLabGrid(img image.Image) *labGrid {
 	return g
 }
 
+// labMapGrid is labMapImage for an img whose LAB is already in g (from
+// newLabGrid(img)): fn sees the same values labMapImage would compute, without
+// converting the image a second time.
+func labMapGrid(img image.Image, g *labGrid, fn func(x, y int, lab *[3]float64) bool) *image.RGBA {
+	b := img.Bounds()
+	out := image.NewRGBA(b)
+	w := b.Dx()
+	parallelRows(b.Dy(), func(y0, y1 int) {
+		var s labScratch
+		px := make([][4]uint8, w)
+		rgb := make([][3]float64, w)
+		lab := make([][3]float64, w)
+		changed := make([]bool, w)
+		for yy := y0; yy < y1; yy++ {
+			y := b.Min.Y + yy
+			readRowRGBA(img, y, px, rgb)
+			copy(lab, g.lab[yy*w:(yy+1)*w])
+			for x := range w {
+				changed[x] = fn(b.Min.X+x, y, &lab[x])
+			}
+			labToSRGBRow(lab, lab, &s)
+			row := out.Pix[out.PixOffset(b.Min.X, y):]
+			for x := range w {
+				p := row[4*x : 4*x+4 : 4*x+4]
+				if !changed[x] {
+					copy(p, px[x][:])
+					continue
+				}
+				p[0], p[1], p[2], p[3] = floatTo8(lab[x][0]), floatTo8(lab[x][1]), floatTo8(lab[x][2]), px[x][3]
+			}
+		}
+	})
+	return out
+}
+
 func (g *labGrid) at(x, y int) [3]float64 {
 	return g.lab[(y-g.rect.Min.Y)*g.rect.Dx()+(x-g.rect.Min.X)]
 }

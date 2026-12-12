@@ -661,3 +661,18 @@ func abs(x int) int {
 	}
 	return x
 }
+
+func TestMoreColorsThan(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 50, 40))
+	for i := 0; i < len(img.Pix); i += 4 {
+		k := (i / 4) % 6
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(k*40), uint8(255-k*40), 7, 255
+	}
+	if moreColorsThan(img, 6) || UniqueColors(img) != 6 {
+		t.Fatalf("6-colour image: moreColorsThan=true or UniqueColors=%d", UniqueColors(img))
+	}
+	img.Pix[len(img.Pix)-4] = 99 // a seventh colour in the very last pixel
+	if !moreColorsThan(img, 6) {
+		t.Fatal("seventh colour not found")
+	}
+}
