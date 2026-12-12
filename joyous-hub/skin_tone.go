@@ -58,7 +58,7 @@ func ApplySkinToneProcessing(img image.Image, strength float64) image.Image {
 	if strength <= 0 {
 		return img
 	}
-	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		w := skinToneWeight(*lab) * strength
 		if w <= 0 {
 			return false

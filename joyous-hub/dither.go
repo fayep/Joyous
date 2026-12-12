@@ -98,7 +98,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	6: highlight roll-off (soft gamut compression near panel white)
 //	7: no green-ink ban on skin
 //	8: gap-free gamut LUT; hue-preserving skin compression in people photos
-const renderVersion = 8
+//	9: one float LAB buffer through the pipeline (no 8-bit rounding between stages)
+const renderVersion = 9
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -745,6 +746,9 @@ func MakeClockWipe(w, h int) [][]byte {
 // not a flat graphic?" (n = 6), and counting every colour of a 3.7MP image
 // in a map, up to four times per render, cost ~0.3s on m1ni.
 func moreColorsThan(img image.Image, n int) bool {
+	if li, ok := img.(*labImage); ok && n == 6 {
+		return li.photo
+	}
 	seen := make(map[uint32]struct{}, n+1)
 	b := img.Bounds()
 	rgba, _ := img.(*image.RGBA)
@@ -1057,6 +1061,9 @@ func asRGBA(img image.Image) *image.RGBA {
 	if rgba, ok := img.(*image.RGBA); ok {
 		return rgba
 	}
+	if li, ok := img.(*labImage); ok {
+		return li.toRGBA()
+	}
 	return imageToRGBA(img)
 }
 
@@ -1109,6 +1116,12 @@ func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
 // after shared LAB/portrait/pre-dither preprocessing.
 // Map indices to send values with RenderIndicesToRGB (Samsung P1) or indicesToHi (InkJoy).
 func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPipeline, flatRGB bool, opts stuckiOptions) [][]byte {
+	// Photos go to float LAB once here and stay there through every stage
+	// (see labImage); they come back to 8-bit sRGB once for the dither and
+	// once for detailSrc.
+	if !flatRGB && moreColorsThan(img, 6) {
+		img = toLabImage(img)
+	}
 	if shouldSharpen(pipe, img, flatRGB) {
 		img = sharpenL(img, pipe.SharpenAmount, pipe.SharpenRadius, sharpenThresholdL)
 	}
@@ -1324,7 +1337,7 @@ func ApplyLABProcessing(img image.Image, pipe ColorPipeline, displayPalette [][3
 		return working
 	}
 
-	return labMapImage(working, func(_, _ int, lab *[3]float64) bool {
+	return labMap(working, func(_, _ int, lab *[3]float64) bool {
 		if pipe.LABChromaEnabled && pipe.LABChromaStrength > 0 {
 			chroma := 1.0 + 0.3*pipe.LABChromaStrength
 			lab[1] *= chroma
@@ -1486,7 +1499,7 @@ func remapRayDRSpan(img image.Image, pipe ColorPipeline, fitPalette, displayPale
 		return img
 	}
 	k := math.Log2(toTop/toBot) / math.Log2(fromTop/fromBot)
-	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		Y := labLToLinearY(lab[0])
 		if Y <= 0 {
 			return false

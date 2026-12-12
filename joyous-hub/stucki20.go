@@ -94,7 +94,7 @@ func ApplyInkAffinityMix(img image.Image, displayPalette [][3]float64, strength 
 }
 
 func applyInkAffinityToward(img image.Image, target func([3]float64) [3]float64, strength float64, portraitEnhance bool) image.Image {
-	return labMapImage(img, func(_, _ int, p *[3]float64) bool {
+	return labMap(img, func(_, _ int, p *[3]float64) bool {
 		lab := *p
 		inkLab := target(lab)
 

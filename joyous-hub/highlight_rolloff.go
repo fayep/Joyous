@@ -78,7 +78,7 @@ func applyHighlightRolloff(img image.Image, pal [][3]float64, people bool) image
 			skinHue[h] = gamutSkinStrength * skinHueWeight(h)
 		}
 	}
-	return labMapImage(img, func(_, _ int, lab *[3]float64) bool {
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		c, h, da, db := g.polar(*lab)
 		if c < 0.5 {
 			return false
