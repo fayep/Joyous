@@ -5,10 +5,38 @@ import (
 )
 
 // peopleDetectVersion bumps when the heuristic changes so stored meta is re-analyzed.
-const peopleDetectVersion = 2
+//
+//	3: Apple Vision face detection on macOS (heuristic as fallback)
+const peopleDetectVersion = 3
 
-// detectPeopleLikely uses LAB skin scoring with landscape rejection. Hint only — not face detection.
+// People photos are those with a human face at least peopleMinFaceWidth of
+// the image width. Checked against the library on 12 Dec 2026 (206 photos):
+// Vision agreed with RetinaFace on 107 of 110 face photos, never fired on the
+// cats and dogs (RetinaFace did), and the skin-colour heuristic below missed
+// 44 face photos and flagged 34 without a face (cats, sandstone, wood).
+const (
+	peopleMinFaceWidth  = 0.03
+	peopleMinFaceConf   = 0.5
+	peopleVisionMaxSide = 1600
+)
+
+// detectPeopleLikely reports whether img shows people: Apple Vision face
+// detection where available, else the skin-colour heuristic.
 func detectPeopleLikely(img image.Image) bool {
+	if widths, ok := visionFaceWidths(img, peopleMinFaceConf); ok {
+		for _, w := range widths {
+			if w >= peopleMinFaceWidth {
+				return true
+			}
+		}
+		return false
+	}
+	return detectPeopleLikelyHeuristic(img)
+}
+
+// detectPeopleLikelyHeuristic uses LAB skin scoring with landscape rejection.
+// Hint only — not face detection.
+func detectPeopleLikelyHeuristic(img image.Image) bool {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w < 24 || h < 24 {
