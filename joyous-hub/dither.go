@@ -107,7 +107,8 @@ const stuckiMaxMonoRun = 3
 //	2: colour edge-enhanced error diffusion (ColorDetail, ColorEdges)
 //	3: ColorDetail/ColorEdges measured before colour processing (sky seam)
 //	4: no PeachFloyd blend or anti-run on skin (stuckiOptionsPhoto)
-const renderVersion = 4
+//	5: people photos detected by Apple Vision faces (peopleDetectVersion 3)
+const renderVersion = 5
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
