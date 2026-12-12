@@ -19,7 +19,7 @@ func rolloffOne(t *testing.T, pal [][3]float64, lab [3]float64) (in, out [3]floa
 	toLAB := func(c color.RGBA) [3]float64 {
 		return srgbToLAB([3]float64{float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255})
 	}
-	return toLAB(img.RGBAAt(0, 0)), toLAB(applyHighlightRolloff(img, pal).(*image.RGBA).RGBAAt(0, 0))
+	return toLAB(img.RGBAAt(0, 0)), toLAB(applyHighlightRolloff(img, pal, false).(*image.RGBA).RGBAAt(0, 0))
 }
 
 // Bright, oversaturated yellow (a sun's halo) is pulled into what white and
@@ -62,7 +62,38 @@ func TestHighlightRolloffEightInks(t *testing.T) {
 func TestHighlightRolloffSkipsOtherPalettes(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	img.SetRGBA(0, 0, color.RGBA{255, 240, 60, 255})
-	if out := applyHighlightRolloff(img, [][3]float64{{0, 0, 0}, {255, 255, 255}}); out != image.Image(img) {
+	if out := applyHighlightRolloff(img, [][3]float64{{0, 0, 0}, {255, 255, 255}}, false); out != image.Image(img) {
 		t.Fatal("two-ink palette should be a no-op")
+	}
+}
+
+// In people photos, out-of-reach skin is compressed towards what the inks
+// can mix at the same hue (the dither alone slid it towards yellow); outside
+// people photos it is left alone.
+func TestGamutSkinCorrectionPeopleOnly(t *testing.T) {
+	pal := rolloffTestPalette()
+	g := gamutLUTFor(pal)
+	white := srgbToLAB(unitRGB(pal[1]))[0]
+	peach := [3]float64{white - 18, 16, 26} // light, saturated skin
+	run := func(people bool) (in, out [3]float64) {
+		rgb := labToSRGB(peach)
+		img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		img.SetRGBA(0, 0, color.RGBA{floatTo8(rgb[0]), floatTo8(rgb[1]), floatTo8(rgb[2]), 255})
+		toLAB := func(c color.RGBA) [3]float64 {
+			return srgbToLAB([3]float64{float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255})
+		}
+		return toLAB(img.RGBAAt(0, 0)), toLAB(applyHighlightRolloff(img, pal, people).(*image.RGBA).RGBAAt(0, 0))
+	}
+	in, out := run(true)
+	c0, h0, _, _ := g.polar(in)
+	c1, h1, _, _ := g.polar(out)
+	if c1 >= c0-2 {
+		t.Fatalf("people skin chroma %.1f -> %.1f: want it compressed", c0, c1)
+	}
+	if d := (h1 - h0 + gamutHBins) % gamutHBins; d > 2 && d < gamutHBins-2 {
+		t.Fatalf("skin hue bin moved %d -> %d: compression must keep hue", h0, h1)
+	}
+	if in, out := run(false); math.Abs(math.Hypot(out[1], out[2])-math.Hypot(in[1], in[2])) > 1 {
+		t.Fatal("skin changed in a non-people photo")
 	}
 }

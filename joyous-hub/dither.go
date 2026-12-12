@@ -110,7 +110,8 @@ const stuckiMaxMonoRun = 3
 //	5: people photos detected by Apple Vision faces (peopleDetectVersion 3)
 //	6: highlight roll-off (soft gamut compression near panel white)
 //	7: no green-ink ban on skin
-const renderVersion = 7
+//	8: gap-free gamut LUT; hue-preserving skin compression in people photos
+const renderVersion = 8
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1128,7 +1129,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		src = applyHighlightRolloff(src, displayPalette)
+		src = applyHighlightRolloff(src, displayPalette, pipe.PeopleLikely)
 	}
 	if opts.PreDither && !flatRGB {
 		noise := stuckiPreDitherNoise
