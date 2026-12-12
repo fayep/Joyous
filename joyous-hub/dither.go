@@ -105,7 +105,8 @@ const stuckiMaxMonoRun = 3
 // release keeps its cache.
 //
 //	2: colour edge-enhanced error diffusion (ColorDetail, ColorEdges)
-const renderVersion = 2
+//	3: ColorDetail/ColorEdges measured before colour processing (sky seam)
+const renderVersion = 3
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -145,8 +146,9 @@ type stuckiOptions struct {
 	// rather than luminance only, so hue edges (yellow leaf on brown) stop
 	// leaking error across them too.
 	ColorEdges bool
-	// detailSrc is the image ColorDetail measures detail on: the pipeline
-	// output before pre-dither noise (so the noise isn't amplified).
+	// detailSrc is the image ColorDetail and ColorEdges measure on: the photo
+	// before tone/colour processing and pre-dither noise, so neither
+	// pipeline-made colour steps nor the noise count as detail or edges.
 	detailSrc image.Image
 }
 
@@ -859,8 +861,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 	})
 
-	// Detail and colour edges are measured before pre-dither noise, so the
-	// noise is neither amplified nor read as hue edges on skin.
+	// Detail and colour edges are measured on detailSrc (see stuckiOptions).
 	var clean *image.RGBA
 	if opts.ColorDetail > 0 || (opts.ColorEdges && lum != nil) {
 		clean = src
@@ -1083,6 +1084,10 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	if shouldSharpen(pipe, img, flatRGB) {
 		img = sharpenL(img, pipe.SharpenAmount, pipe.SharpenRadius, sharpenThresholdL)
 	}
+	// ColorDetail and ColorEdges read the photo as it is here, before tone
+	// and colour processing: chroma boost / ink affinity can leave small
+	// colour steps in a smooth sky, which read as edges and seamed it.
+	photo := img
 	src := img
 	// The ray pass was tuned on the 10"'s black-anchored DR fit, whose
 	// highlights sit well under panel white (L*≈51 at 3.5 stops); its face/blown
@@ -1129,8 +1134,9 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	}
 	if flatRGB {
 		opts.ColorDetail = 0
+		opts.ColorEdges = false
 	} else {
-		opts.detailSrc = src
+		opts.detailSrc = photo
 	}
 	if opts.PreDither && !flatRGB {
 		noise := stuckiPreDitherNoise

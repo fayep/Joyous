@@ -106,3 +106,50 @@ func TestStuckiColorEdgeDiff(t *testing.T) {
 		t.Fatalf("hue edge diff %v, want >= %v", d, stuckiEdgeHard)
 	}
 }
+
+// A smooth photo whose processed version has a colour step (chroma boost /
+// ink affinity did that to Instow Quay's sky) must not have that step treated
+// as an edge: measured on the photo, ColorEdges dithers exactly as with it
+// off. Measuring on the processed image held error back at the step and left
+// a dark seam across the sky.
+func TestColorEdgesIgnorePipelineSteps(t *testing.T) {
+	const w, h = 120, 160
+	photo := image.NewRGBA(image.Rect(0, 0, w, h))
+	stepped := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		f := float64(y) / (h - 1)
+		r, g, b := 20+60*f, 110+50*f, 170+40*f
+		pc := color.RGBA{uint8(r), uint8(g), uint8(b), 255}
+		if y >= h/2 { // processed colour jumps (hue only) half way down
+			r, b = r+30, b-30
+		}
+		sc := color.RGBA{uint8(r), uint8(g), uint8(b), 255}
+		for x := range w {
+			photo.SetRGBA(x, y, pc)
+			stepped.SetRGBA(x, y, sc)
+		}
+	}
+	pal := detailTestPalette()
+	run := func(edges bool, measure image.Image) [][]byte {
+		o := stuckiOptionsSamsung(ColorPipeline{})
+		o.ColorDetail, o.ColorEdges, o.detailSrc = 0, edges, measure
+		return StuckiDither(stepped, pal, o)
+	}
+	same := func(a, b [][]byte) bool {
+		for y := range a {
+			for x := range a[y] {
+				if a[y][x] != b[y][x] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	off := run(false, photo)
+	if !same(off, run(true, photo)) {
+		t.Fatal("colour edges measured on the smooth photo changed the dither")
+	}
+	if same(off, run(true, stepped)) {
+		t.Fatal("test step too small: measured on the processed image it should register as an edge")
+	}
+}
