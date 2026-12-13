@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"math/rand"
 	"testing"
 )
 
@@ -66,4 +67,24 @@ func TestInkAffinityMixReducedOnSkin(t *testing.T) {
 func pixelLAB(img image.Image, x, y int) [3]float64 {
 	r8, g8, b8, _ := img.At(x, y).RGBA()
 	return srgbToLAB([3]float64{float64(r8>>8) / 255, float64(g8>>8) / 255, float64(b8>>8) / 255})
+}
+
+// mixGrid must pick exactly what the linear scan picks, ties included.
+func TestMixGridMatchesLinear(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	for _, pal := range [][][3]float64{PaletteInkJoyDisplay[:], paletteInkJoy28Display[:], paletteRemarkableDisplay[:]} {
+		mixLabs := stucki20Labs(pal)
+		m := newMixGrid(mixLabs)
+		probes := append([][3]float64(nil), mixLabs...) // exact hits
+		for range 200000 {
+			probes = append(probes, [3]float64{rng.Float64()*120 - 10, rng.Float64()*300 - 150, rng.Float64()*300 - 150})
+			// On cell faces and corners too.
+			probes = append(probes, [3]float64{float64(rng.Intn(28)*4 - 4), float64(rng.Intn(66)*4 - 132), float64(rng.Intn(66)*4 - 132)})
+		}
+		for _, p := range probes {
+			if got, want := m.nearest(p), nearestStucki20LAB(p, mixLabs); got != want {
+				t.Fatalf("lab %v: got %v, want %v", p, got, want)
+			}
+		}
+	}
 }
