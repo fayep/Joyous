@@ -63,8 +63,9 @@ func skinHueWeight(h int) float64 {
 
 // applyHighlightRolloff compresses out-of-gamut chroma (see above) in img,
 // already in panel L* range and on the panel grey axis. people enables the
-// skin-hue correction. Colour panels only: six inks (Samsung, 10" and 13"
-// InkJoy) or eight (28.5"); the reMarkable's greys have nothing to compress.
+// skin-hue correction. Six-ink panels (Samsung, 10" and 13" InkJoy) and
+// eight-ink ones (28.5": adds orange and olive; reMarkable Paper Pro: adds
+// cyan and magenta).
 func applyHighlightRolloff(img image.Image, pal [][3]float64, people bool) image.Image {
 	if len(pal) != 6 && len(pal) != 8 {
 		return img
