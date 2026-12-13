@@ -1,0 +1,26 @@
+[Unit]
+Description=Joyous Nixplay bridge
+Documentation=https://github.com/fayep/Joyous
+After=network-online.target joyous-hub.service
+Wants=network-online.target joyous-hub.service
+# Skipped (not restart-looping) until the password is in place.
+ConditionPathExists=/etc/joyous/nixplay-password
+
+[Service]
+User=joyous
+Group=joyous
+ExecStart=/usr/bin/nixplay-bridge -config /etc/joyous/nixplay-config.yaml
+WorkingDirectory=/var/lib/joyous
+StateDirectory=joyous
+StateDirectoryMode=0750
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+# The Nixplay password, root-only, handed to the service by systemd.
+LoadCredential=nixplay-password:/etc/joyous/nixplay-password
+
+[Install]
+WantedBy=multi-user.target

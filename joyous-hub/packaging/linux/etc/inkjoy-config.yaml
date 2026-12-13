@@ -1,0 +1,5 @@
+# InkJoy bridge (frames connect on MQTT :11883). Allow lists default to the
+# built-in ones; see inkjoy-config.yaml.example in /usr/share/doc/joyous.
+data_dir: "/var/lib/joyous/inkjoy"
+hub_data_dir: "/var/lib/joyous/data"
+log_dir: ""

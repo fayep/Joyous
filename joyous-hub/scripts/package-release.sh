@@ -42,6 +42,19 @@ if [[ "$GOOS_T" == "darwin" ]]; then
 		"$SRC_DIR/scripts/grant-local-network.sh" "$stage/scripts/"
 fi
 
+# Native installers from the same binaries: Joyous.app in a DMG on macOS
+# (signed/notarised when the SIGN_IDENTITY / NOTARY_* environment is set, see
+# package-macos-app.sh), a .deb with systemd services on Linux (needs nfpm).
+if [[ "$GOOS_T" == "darwin" ]]; then
+	bash "$SRC_DIR/scripts/package-macos-app.sh" "$stage/bin" "$VERSION" "$OUT_DIR"
+elif [[ "$GOOS_T" == "linux" ]]; then
+	if command -v "${NFPM:-nfpm}" >/dev/null; then
+		bash "$SRC_DIR/scripts/package-deb.sh" "$stage/bin" "$VERSION" "$GOARCH_T" "$OUT_DIR"
+	else
+		echo "warning: nfpm not installed; skipping the .deb" >&2
+	fi
+fi
+
 parent="$(dirname "$stage")"
 if [[ "$GOOS_T" == "windows" ]]; then
 	if command -v zip >/dev/null; then

@@ -1,0 +1,9 @@
+# Joyous hub. Web UI: http://<this host>:18080
+listen_mqtt: ":1883"
+listen_http: ":18080"
+data_dir: "/var/lib/joyous/data"
+# Address frames use to reach this hub (host:port); empty = auto-detect.
+server_addr: ""
+# LAN prefixes (e.g. "192.168.1") to sweep for Samsung frames; empty = none.
+discover_subnets: ""
+log_dir: ""

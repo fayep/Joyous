@@ -1,6 +1,8 @@
 package nixplaybridge
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -20,5 +22,22 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	}
 	if _, err := LoadCredentials("joyous-hub-nixplay", ""); err == nil {
 		t.Fatal("accepted an empty account")
+	}
+}
+
+// Under systemd, a LoadCredential= file in $CREDENTIALS_DIRECTORY supplies
+// the password without touching the keyring.
+func TestLoadCredentialsSystemdCredential(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, systemdCredentialName), []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	c, err := LoadCredentials("joyous-hub-nixplay", "someone@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Password != "s3cret" || c.Email != "someone@example.com" {
+		t.Fatalf("got %+v", c)
 	}
 }

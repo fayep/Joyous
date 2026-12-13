@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.zippysoft.joyous</string>
+	<key>CFBundleName</key>
+	<string>Joyous</string>
+	<key>CFBundleDisplayName</key>
+	<string>Joyous</string>
+	<key>CFBundleExecutable</key>
+	<string>Joyous</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.photography</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Joyous is free software under the GNU AGPL v3.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Joyous uses Bluetooth to set up InkJoy frames.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Joyous finds and talks to your photo frames on the local network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ipps._tcp</string>
+		<string>_ssh._tcp</string>
+	</array>
+</dict>
+</plist>

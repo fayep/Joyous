@@ -1,0 +1,6 @@
+# Nixplay bridge. Set your Nixplay email here and put the password in
+# /etc/joyous/nixplay-password (root-only, mode 600), then
+#   systemctl enable --now joyous-nixplay-bridge
+data_dir: "/var/lib/joyous/nixplay"
+keychain_account: ""
+log_dir: ""

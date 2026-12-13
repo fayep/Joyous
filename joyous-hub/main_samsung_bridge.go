@@ -45,8 +45,10 @@ func main() {
 	hubDataDir := flag.String("hub-data-dir", fileCfg.HubDataDir, "hub data directory (frame PNG cache)")
 	serverAddr := flag.String("server-addr", fileCfg.ServerAddr, "public HTTP address for Samsung content URLs (hub :18080)")
 	discoverSubnetsFlag := flag.String("discover-subnets", fileCfg.DiscoverSubnets, "comma-separated LAN prefixes for MDC fallback sweep")
+	logDir := flag.String("log-dir", fileCfg.LogDir, "append logs to stdout.log and stderr.log in this directory")
 	flag.String("config", cfgPath, "config file")
 	flag.Parse()
+	startBridgeLogging(*logDir)
 
 	if *bridgeID == "" {
 		*bridgeID = protocol.KindSamsung

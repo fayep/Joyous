@@ -42,6 +42,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	startBridgeLogging(cfg.LogDir)
 	if _, err := os.Stat(cfgPath); err == nil {
 		log.Printf("config: %s", cfgPath)
 	}

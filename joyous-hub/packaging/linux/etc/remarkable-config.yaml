@@ -1,0 +1,4 @@
+# reMarkable bridge. It copies over SSH as the joyous user: put its key in
+# /var/lib/joyous/.ssh and add the public half to the tablet.
+data_dir: "/var/lib/joyous/remarkable"
+log_dir: ""
