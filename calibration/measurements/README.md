@@ -1,7 +1,12 @@
 # Panel colour measurements
 
-Meter readings of each panel's inks, kept with the code that uses them.
-Lab is the source of truth; RGB is derived from it.
+Meter readings of the inks of our own panels, kept with the code that uses
+them. Lab is the source of truth; RGB is derived from it.
+
+These are per-panel measurements, not product constants: another unit of the
+same model will differ (batch, age, temperature, lighting). Use them as a
+reference and re-measure each panel rather than copying another panel's
+values.
 
 | Panel | Folder | Meter | Illuminant/observer | Used by |
 |---|---|---|---|---|
