@@ -2,7 +2,7 @@ package main
 
 import (
 	"math"
-	"sort"
+	"sync"
 )
 
 // Automatic white balance for photos with a cool colour cast: a camera white
@@ -38,37 +38,71 @@ const (
 // should be left alone.
 func whiteBalanceGains(li *labImage) (g [3]float64, ok bool) {
 	g = [3]float64{1, 1, 1}
-	w := li.rect.Dx()
-	start := int(wbSkipTopFrac*float64(li.rect.Dy())) * w
-	pixels := li.lab[start:]
-	var ls []float64
-	for _, p := range pixels {
-		if math.Hypot(p[1], p[2]) < wbPatchMaxC {
-			ls = append(ls, p[0])
-		}
-	}
-	if len(ls) < 100 {
+	w, h := li.rect.Dx(), li.rect.Dy()
+	y0 := int(wbSkipTopFrac * float64(h))
+	if h-y0 <= 0 {
 		return g, false
 	}
-	sort.Float64s(ls)
-	thr := ls[int(wbPatchTop*float64(len(ls)))]
+	// Pass 1: histogram of candidates' L* (0.1 steps), rows in parallel.
+	const bins = 1001
+	var mu sync.Mutex
+	var hist [bins]int
+	total := 0
+	parallelRows(h-y0, func(r0, r1 int) {
+		var local [bins]int
+		n := 0
+		for _, p := range li.lab[(y0+r0)*w : (y0+r1)*w] {
+			if math.Hypot(p[1], p[2]) < wbPatchMaxC {
+				local[max(0, min(bins-1, int(p[0]*10)))]++
+				n++
+			}
+		}
+		mu.Lock()
+		for i, c := range local {
+			hist[i] += c
+		}
+		total += n
+		mu.Unlock()
+	})
+	if total < 100 {
+		return g, false
+	}
+	// The brightest (1 - wbPatchTop) of candidates.
+	want := int((1 - wbPatchTop) * float64(total))
+	bin := bins - 1
+	for seen := hist[bin]; seen < want && bin > 0; seen += hist[bin] {
+		bin--
+	}
+	thr := float64(bin) / 10
 	if thr < wbPatchMinL {
 		return g, false
 	}
+	// Pass 2: mean linear RGB and b* of the patch.
 	var sum [3]float64
 	var sumB, n float64
-	for _, p := range pixels {
-		if p[0] < thr || math.Hypot(p[1], p[2]) >= wbPatchMaxC {
-			continue
+	parallelRows(h-y0, func(r0, r1 int) {
+		var ls [3]float64
+		var lb, ln float64
+		for _, p := range li.lab[(y0+r0)*w : (y0+r1)*w] {
+			if p[0] < thr || math.Hypot(p[1], p[2]) >= wbPatchMaxC {
+				continue
+			}
+			c := labToLinearRGB(p)
+			for k := range 3 {
+				ls[k] += c[k]
+			}
+			lb += p[2]
+			ln++
 		}
-		c := labToLinearRGB(p)
+		mu.Lock()
 		for k := range 3 {
-			sum[k] += c[k]
+			sum[k] += ls[k]
 		}
-		sumB += p[2]
-		n++
-	}
-	if sumB/n >= 0 {
+		sumB += lb
+		n += ln
+		mu.Unlock()
+	})
+	if n == 0 || sumB/n >= 0 {
 		return g, false // warm or neutral white
 	}
 	e := [3]float64{sum[0] / n, sum[1] / n, sum[2] / n}

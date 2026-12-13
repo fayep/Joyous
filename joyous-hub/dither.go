@@ -127,6 +127,8 @@ type stuckiOptions struct {
 	PreDither    bool
 	DynamicRange bool
 	ThresholdMod float64 // 0 = off; else Zhou–Fang midtone threshold jitter
+	// PerceptualInk picks inks by LAB distance (perceptual_ink.go).
+	PerceptualInk bool
 	// ColorDetail (0 = off) is colour edge-enhanced error diffusion: the ink
 	// is chosen for value + ColorDetail*(pixel - local mean), so a leaf that is
 	// yellower or darker than its surroundings leans to the contrasting ink,
@@ -170,12 +172,13 @@ func stuckiOptionsInkJoy(pipe ColorPipeline) stuckiOptions {
 // scan runs as a parallel wavefront (stuckiScanWavefront).
 func stuckiOptionsPhoto(pipe ColorPipeline) stuckiOptions {
 	return stuckiOptions{
-		EdgePreserve: stuckiEdgePreserve,
-		PreDither:    true,
-		DynamicRange: pipe.LABDynamicRangeEnabled,
-		ThresholdMod: stuckiThresholdModStrength,
-		ColorDetail:  stuckiColorDetail,
-		ColorEdges:   true,
+		EdgePreserve:  stuckiEdgePreserve,
+		PreDither:     true,
+		DynamicRange:  pipe.LABDynamicRangeEnabled,
+		ThresholdMod:  stuckiThresholdModStrength,
+		ColorDetail:   stuckiColorDetail,
+		ColorEdges:    true,
+		PerceptualInk: true,
 	}
 }
 
@@ -839,6 +842,11 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 	})
 
+	var palLab [][3]float64
+	if opts.PerceptualInk {
+		palLab = paletteLab(palette)
+	}
+
 	// Detail and colour edges are measured on detailSrc (see stuckiOptions).
 	var clean *image.RGBA
 	if opts.ColorDetail > 0 || (opts.ColorEdges && lum != nil) {
@@ -878,7 +886,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 		sp := src.Pix[src.PixOffset(b.Min.X+x, b.Min.Y+y):]
 		srcPx := [3]float64{float64(sp[0]), float64(sp[1]), float64(sp[2])}
-		idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, opts.ThresholdMod)
+		idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, palLab, x, y, opts.ThresholdMod)
 		out[y][x] = byte(idx)
 		wts := &stuckiKernelWeights
 		if wrow != nil {
@@ -1240,7 +1248,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	// Photos go to float LAB once here and stay there through every stage
 	// (see labImage); they come back to 8-bit sRGB once for the dither and
 	// once for detailSrc.
-	mono := false
+	mono, isPhoto := false, false
 	if !flatRGB && moreColorsThan(img, 6) {
 		li := toLabImage(img)
 		switch {
@@ -1255,8 +1263,10 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 			}
 		}
 		img = li
+		isPhoto = true
 		if pipe.ChromaCompensation && !mono {
 			pipe.chromaGains = chromaGainsFor(displayPalette)
+			pipe.chromaCap = gamutLUTFor(displayPalette)
 		}
 	}
 	if shouldSharpen(pipe, img, flatRGB) {
@@ -1323,6 +1333,12 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	}
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
+	}
+	if !isPhoto {
+		// Flat graphics skip the photo processing that brings colours within
+		// the panel's reach; a pure green would then be perceptually nearest
+		// the yellow ink every time (the clamped error can't steer it back).
+		opts.PerceptualInk = false
 	}
 	if mono {
 		// Black (0) and white (1) are the first two inks of every palette,
@@ -1491,6 +1507,15 @@ func ApplyLABProcessing(img image.Image, pipe ColorPipeline, displayPalette [][3
 	return labMap(working, func(_, _ int, lab *[3]float64) bool {
 		if g := pipe.chromaGains; g != nil {
 			k := g.at(*lab)
+			// Only as far as the panel reaches: beyond it the dither
+			// collapses to solid ink (a blue top and jeans lost their folds).
+			if cg := pipe.chromaCap; cg != nil && k > 1 {
+				if c, h, _, _ := cg.polar(*lab); c > 0 {
+					if cm := cg.at(lab[0], h); c*k > cm {
+						k = max(1, cm/c)
+					}
+				}
+			}
 			lab[1] *= k
 			lab[2] *= k
 		}
@@ -1879,17 +1904,31 @@ func nearestColor(rgb [3]float64, palette [][3]float64) int {
 // midtones mix finely. Gating uses srcRGB, the original pixel, not the
 // error-diffused sample. Diffusion error still uses the unmodulated sample
 // (caller responsibility).
-func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette [][3]float64, x, y int, strength float64) int {
-	if strength <= 0 {
+//
+// With palLab (the palette's LAB) the two nearest inks are found by LAB
+// distance (see perceptual_ink.go); the modulation itself stays in RGB.
+func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette, palLab [][3]float64, x, y int, strength float64) int {
+	if strength <= 0 && palLab == nil {
 		return nearestColor(rgb, palette)
 	}
 	best, second := 0, -1
 	bestD, secondD := math.MaxFloat64, math.MaxFloat64
+	var pl [3]float64
+	if palLab != nil {
+		pl = pickLab(rgb)
+	}
 	for i, c := range palette {
-		dr := rgb[0] - c[0]
-		dg := rgb[1] - c[1]
-		db := rgb[2] - c[2]
-		d := dr*dr + dg*dg + db*db
+		var d float64
+		if palLab != nil {
+			q := palLab[i]
+			e0, e1, e2 := pl[0]-q[0], pl[1]-q[1], pl[2]-q[2]
+			d = e0*e0 + e1*e1 + e2*e2
+		} else {
+			dr := rgb[0] - c[0]
+			dg := rgb[1] - c[1]
+			db := rgb[2] - c[2]
+			d = dr*dr + dg*dg + db*db
+		}
 		if d < bestD {
 			second, secondD = best, bestD
 			best, bestD = i, d
@@ -1899,7 +1938,7 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 			second, secondD = i, d
 		}
 	}
-	if second < 0 || secondD >= math.MaxFloat64/2 {
+	if strength <= 0 || second < 0 || secondD >= math.MaxFloat64/2 {
 		return best
 	}
 	srcLum := 0.2126*srcRGB[0] + 0.7152*srcRGB[1] + 0.0722*srcRGB[2]
@@ -1907,15 +1946,20 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 	if mid < 0.04 {
 		return best
 	}
-	b := palette[best]
-	s := palette[second]
-	vx, vy, vz := s[0]-b[0], s[1]-b[1], s[2]-b[2]
+	// t = 0 at best ink, 1 at second-nearest, measured in the space the two
+	// were chosen in (with LAB choice an RGB projection can disagree with it).
+	b, sc, p := palette[best], palette[second], rgb
+	minLen2 := 1.0
+	if palLab != nil {
+		b, sc, p = palLab[best], palLab[second], pl
+		minLen2 = 0.01
+	}
+	vx, vy, vz := sc[0]-b[0], sc[1]-b[1], sc[2]-b[2]
 	len2 := vx*vx + vy*vy + vz*vz
-	if len2 < 1 {
+	if len2 < minLen2 {
 		return best
 	}
-	// t = 0 at best ink, 1 at second-nearest.
-	t := ((rgb[0]-b[0])*vx + (rgb[1]-b[1])*vy + (rgb[2]-b[2])*vz) / len2
+	t := ((p[0]-b[0])*vx + (p[1]-b[1])*vy + (p[2]-b[2])*vz) / len2
 	amp := (strength / 50.0) * mid
 	if srcPeach > 0.02 {
 		amp += stuckiPeachThresholdExtra * srcPeach
