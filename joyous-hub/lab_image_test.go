@@ -21,6 +21,32 @@ func labTestRGBA(r image.Rectangle, alpha bool) *image.RGBA {
 	return img
 }
 
+// sRGB -> labImage -> sRGB returns the original bytes, alpha included, for an
+// image whose bounds don't start at the origin.
+func TestLabImageRoundTrip(t *testing.T) {
+	for _, alpha := range []bool{false, true} {
+		src := labTestRGBA(image.Rect(3, 5, 40, 29), alpha)
+		li := toLabImage(src)
+		if (li.alpha != nil) != alpha {
+			t.Fatalf("alpha=%v: alpha plane present=%v", alpha, li.alpha != nil)
+		}
+		if li.Bounds() != src.Bounds() {
+			t.Fatalf("bounds %v, want %v", li.Bounds(), src.Bounds())
+		}
+		back := asRGBA(li)
+		for y := src.Rect.Min.Y; y < src.Rect.Max.Y; y++ {
+			for x := src.Rect.Min.X; x < src.Rect.Max.X; x++ {
+				if got, want := back.RGBAAt(x, y), src.RGBAAt(x, y); got != want {
+					t.Fatalf("alpha=%v (%d,%d): %v, want %v", alpha, x, y, got, want)
+				}
+				if got := li.At(x, y).(color.RGBA); got != src.RGBAAt(x, y) {
+					t.Fatalf("At(%d,%d) = %v, want %v", x, y, got, src.RGBAAt(x, y))
+				}
+			}
+		}
+	}
+}
+
 // labMap on a labImage and labMapImage on the same RGBA agree at 8 bits, and
 // the labImage shortcuts (newLabGrid, labRowsParallel, moreColorsThan) see
 // the same LAB values a conversion would.

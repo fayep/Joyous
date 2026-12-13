@@ -95,7 +95,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	7: no green-ink ban on skin
 //	8: gap-free gamut LUT; hue-preserving skin compression in people photos
 //	9: one float LAB buffer through the pipeline (no 8-bit rounding between stages)
-const renderVersion = 9
+//	10: LAB -> sRGB rounds to nearest instead of truncating (floatTo8)
+const renderVersion = 10
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1804,6 +1805,9 @@ func clamp255(v float64) float64 {
 	return v
 }
 
+// floatTo8 maps [0,1] to 0..255, rounding to nearest. (It used to
+// truncate, darkening every LAB -> sRGB conversion by half a level on
+// average; with a conversion per pipeline stage that added up to ~3 levels.)
 func floatTo8(v float64) uint8 {
 	if v <= 0 {
 		return 0
@@ -1811,7 +1815,7 @@ func floatTo8(v float64) uint8 {
 	if v >= 1 {
 		return 255
 	}
-	return uint8(v * 255)
+	return uint8(v*255 + 0.5)
 }
 
 var xyzD65 = [3]float64{0.95047, 1.00000, 1.08883}
