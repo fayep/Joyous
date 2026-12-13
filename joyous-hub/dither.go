@@ -1238,15 +1238,22 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	// Photos go to float LAB once here and stay there through every stage
 	// (see labImage); they come back to 8-bit sRGB once for the dither and
 	// once for detailSrc.
+	mono := false
 	if !flatRGB && moreColorsThan(img, 6) {
 		li := toLabImage(img)
-		if pipe.AutoWhiteBalance {
+		switch {
+		case isMonochrome(li):
+			// Black and white: the panel's own grey, black and white ink only.
+			mono = true
+			li = desaturated(li)
+			pipe.LABChromaEnabled = false
+		case pipe.AutoWhiteBalance:
 			if g, ok := whiteBalanceGains(li); ok {
 				li = applyWhiteBalance(li, g)
 			}
 		}
 		img = li
-		if pipe.ChromaCompensation {
+		if pipe.ChromaCompensation && !mono {
 			pipe.chromaGains = chromaGainsFor(displayPalette)
 		}
 	}
@@ -1315,6 +1322,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	}
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
+	}
+	if mono {
+		// Black (0) and white (1) are the first two inks of every palette,
+		// so the indices mean the same in the full palette.
+		return StuckiDither(src, displayPalette[:2], opts)
 	}
 	return StuckiDither(src, displayPalette, opts)
 }
