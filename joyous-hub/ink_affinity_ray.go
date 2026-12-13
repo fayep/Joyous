@@ -286,9 +286,6 @@ func buildRayFaceMask(img image.Image, field rayField) rayMask {
 	return buildRayFaceMaskLAB(newLabGrid(img), field)
 }
 
-// buildRayFaceMask walks the chromatic face from flesh seeds, then grows
-// up the same columns onto sunlit forehead chalk. It does not dilate into
-// pale sky beside the head or down into a grey jacket.
 // Per-pixel colour classes the face-mask walk tests, precomputed in parallel
 // (rayPixelClasses): the classifiers are pure functions of a pixel's LAB but
 // the walk is serial and visits pixels repeatedly, so calling them inline
@@ -315,7 +312,8 @@ func rayPixelClasses(g *labGrid) []uint8 {
 			if isRayFleshSeedLAB(lab) {
 				c |= rayClsFleshSeed
 			}
-			if isSkinRayLAB(lab) || isFaceSkinLAB(lab) {
+			face := isFaceSkinLAB(lab)
+			if isSkinRayLAB(lab) || face {
 				c |= rayClsSkinOrFace
 			}
 			if isFoliageLAB(lab) {
@@ -324,7 +322,6 @@ func rayPixelClasses(g *labGrid) []uint8 {
 			if isRayPaleHighlightLAB(lab) {
 				c |= rayClsPaleHi
 			}
-			face := isFaceSkinLAB(lab)
 			if face {
 				c |= rayClsFaceSkin
 			}
@@ -345,6 +342,9 @@ func rayPixelClasses(g *labGrid) []uint8 {
 	return cls
 }
 
+// buildRayFaceMaskLAB walks the chromatic face from flesh seeds, then grows
+// up the same columns onto sunlit forehead chalk. It does not dilate into
+// pale sky beside the head or down into a grey jacket.
 func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 	b := g.rect
 	w, h := b.Dx(), b.Dy()

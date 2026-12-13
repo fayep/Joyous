@@ -43,6 +43,13 @@ func TestWaitOutRecentSleep(t *testing.T) {
 		t.Fatalf("waited %v; want until the frame stopped answering (~300ms)", d)
 	}
 
+	// That sleep has been waited out: the frame was woken and is up again, so
+	// the next push within the window must not wait for it a second time.
+	up.Store(true)
+	if d := wait(); d > 50*time.Millisecond {
+		t.Fatalf("waited %v for a sleep already waited out", d)
+	}
+
 	// Sleep ignored (frame stays up): give up at the settle window.
 	up.Store(true)
 	noteMDCSleepSent(ip)

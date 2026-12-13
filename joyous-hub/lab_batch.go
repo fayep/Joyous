@@ -224,28 +224,6 @@ func labRowsParallel(img image.Image, fn func(y int, lab [][3]float64)) {
 	})
 }
 
-// labRows calls fn with each row's LAB, top to bottom, on the calling goroutine.
-func labRows(img image.Image, fn func(y int, lab [][3]float64)) {
-	if li, ok := img.(*labImage); ok {
-		w := li.rect.Dx()
-		row := make([][3]float64, w)
-		for yy := range li.rect.Dy() {
-			copy(row, li.lab[yy*w:(yy+1)*w])
-			fn(li.rect.Min.Y+yy, row)
-		}
-		return
-	}
-	b := img.Bounds()
-	var s labScratch
-	px := make([][4]uint8, b.Dx())
-	lab := make([][3]float64, b.Dx())
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		readRowRGBA(img, y, px, lab)
-		srgbToLABRow(lab, lab, &s)
-		fn(y, lab)
-	}
-}
-
 // labGrid is an image's CIELAB, converted once (batched, in parallel) for
 // passes that sample LAB repeatedly, e.g. the ray field/mask/guide builders.
 type labGrid struct {

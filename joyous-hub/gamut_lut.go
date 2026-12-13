@@ -21,6 +21,7 @@ const (
 
 type gamutLUT struct {
 	c            [gamutLBins][gamutHBins]float64
+	cusp         [gamutHBins]float64 // per hue: the L* of its most saturated mix
 	blackL       float64
 	whiteL       float64
 	black, white [3]float64 // panel black/white LAB (for the neutral axis)
@@ -62,7 +63,11 @@ func hueBin(a, b float64) int {
 	return int(h/2) % gamutHBins
 }
 
+// gamutLUTFor returns the (cached) LUT for a palette of up to eight inks.
 func gamutLUTFor(pal [][3]float64) *gamutLUT {
+	if len(pal) > 8 {
+		panic("gamutLUTFor: palette has more than 8 inks")
+	}
 	var key [8][3]float64
 	copy(key[:], pal)
 	if v, ok := gamutLUTCache.Load(key); ok {
@@ -150,6 +155,14 @@ func gamutLUTFor(pal [][3]float64) *gamutLUT {
 			g.c[l][h] = cp + t*(cq-cp)
 		}
 	}
-	gamutLUTCache.Store(key, g)
-	return g
+	for h := range gamutHBins {
+		best := -1.0
+		for l := range gamutLBins {
+			if g.c[l][h] > best {
+				best, g.cusp[h] = g.c[l][h], float64(l)
+			}
+		}
+	}
+	v, _ := gamutLUTCache.LoadOrStore(key, g)
+	return v.(*gamutLUT)
 }
