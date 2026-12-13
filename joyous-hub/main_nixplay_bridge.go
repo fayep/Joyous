@@ -54,6 +54,7 @@ func main() {
 		return
 	}
 
+	startBridgeLogging(fileCfg.LogDir)
 	log.Printf("nixplay-bridge version %s", linkmeta.Version)
 
 	creds, err := nixplaybridge.LoadCredentials(fileCfg.KeychainService, fileCfg.KeychainAccount)

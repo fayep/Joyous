@@ -1,0 +1,6 @@
+# Samsung E-Paper bridge.
+data_dir: "/var/lib/joyous/samsung"
+hub_data_dir: "/var/lib/joyous/data"
+# Address the frame fetches images from (the hub's host:18080); empty = auto.
+server_addr: ""
+log_dir: ""

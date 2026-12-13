@@ -22,7 +22,24 @@ Each binary reads its settings from your config folder:
 
 The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-config.yaml`, `nixplay-config.yaml` and `remarkable-config.yaml`. Start from the matching `*.yaml.example` in this archive. A missing file means defaults; `-config <path>` points a binary at another file.
 
-## macOS (Apple silicon)
+## macOS (Apple silicon): Joyous.app
+
+The easiest way: download `Joyous-<version>-macos-arm64.dmg` from the release,
+open it, and drag **Joyous** to Applications. Open it once: a photo-frame icon
+appears in the menu bar, the hub starts, and the web UI opens. Use the menu to
+turn on the bridges for your frames (InkJoy, Samsung, Nixplay, reMarkable),
+and to open the settings folder or the logs (`~/Library/Logs/Joyous`). macOS
+asks once, for Joyous, before it uses Bluetooth or the local network.
+
+The hub and bridges keep running after you quit the menu, and start again at
+login. Settings and the photo library live in
+`~/Library/Application Support/Joyous/`, as with the archive install below.
+
+If you installed Joyous with `install-local.sh` before, run
+`./scripts/uninstall-local.sh` from that install first: the app's services
+use the same ports.
+
+## macOS (Apple silicon): archive and scripts
 
 1. Unpack the archive to `~/joyous-hub` and clear the download quarantine:
    ```
@@ -43,7 +60,24 @@ The settings files are `config.yaml` (hub), `inkjoy-config.yaml`, `samsung-confi
 
    `./scripts/uninstall-local.sh` removes them.
 
-## Linux
+## Linux: .deb (Debian, Ubuntu, Raspberry Pi OS)
+
+```
+sudo apt install ./joyous_<version>_arm64.deb     # or _amd64
+```
+
+This creates a `joyous` system user, puts the settings in `/etc/joyous/` and
+the library in `/var/lib/joyous/`, and starts the hub as a systemd service.
+Turn on the bridges you need, for example:
+
+```
+sudo systemctl enable --now joyous-inkjoy-bridge joyous-samsung-bridge
+```
+
+Logs are in the journal (`journalctl -u joyous-hub -f`). See
+`/usr/share/doc/joyous/README.md` for Nixplay and reMarkable setup.
+
+## Linux: archive
 
 ```
 mkdir -p ~/.config/Joyous

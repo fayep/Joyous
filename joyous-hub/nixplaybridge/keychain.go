@@ -3,6 +3,8 @@ package nixplaybridge
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/zalando/go-keyring"
@@ -13,6 +15,9 @@ type Credentials struct {
 	Email    string
 	Password string
 }
+
+// systemdCredentialName is the systemd credential holding the password.
+const systemdCredentialName = "nixplay-password"
 
 // LoadCredentials reads the Nixplay account password from the system
 // credential store: the macOS Keychain, the Secret Service on Linux (GNOME
@@ -26,6 +31,16 @@ type Credentials struct {
 func LoadCredentials(service, account string) (Credentials, error) {
 	if err := checkItem(service, account); err != nil {
 		return Credentials{}, err
+	}
+	// Under systemd (the Linux package's system service, which has no login
+	// keyring), the password comes as a credential: LoadCredential= puts the
+	// root-only /etc/joyous/nixplay-password in $CREDENTIALS_DIRECTORY.
+	if dir := os.Getenv("CREDENTIALS_DIRECTORY"); dir != "" {
+		if b, err := os.ReadFile(filepath.Join(dir, systemdCredentialName)); err == nil {
+			if pw := strings.TrimRight(string(b), "\r\n"); pw != "" {
+				return Credentials{Email: account, Password: pw}, nil
+			}
+		}
 	}
 	password, err := keyring.Get(service, account)
 	if errors.Is(err, keyring.ErrNotFound) {

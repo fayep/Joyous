@@ -1,0 +1,22 @@
+[Unit]
+Description=Joyous photo frame hub
+Documentation=https://github.com/fayep/Joyous
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=joyous
+Group=joyous
+ExecStart=/usr/bin/joyous-hub -config /etc/joyous/config.yaml
+WorkingDirectory=/var/lib/joyous
+StateDirectory=joyous
+StateDirectoryMode=0750
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

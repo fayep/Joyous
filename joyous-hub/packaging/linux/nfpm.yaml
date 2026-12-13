@@ -1,0 +1,42 @@
+# nfpm config template for the Joyous .deb: scripts/package-deb.sh fills in
+# ${BIN_DIR}, ${DEB_VERSION} and ${DEB_ARCH}.
+name: joyous
+arch: ${DEB_ARCH}
+platform: linux
+version: ${DEB_VERSION}
+section: misc
+priority: optional
+maintainer: Joyous <noreply@github.com>
+description: |
+  Joyous photo frame hub and bridges.
+  Web-managed photo library and renderer for e-paper frames (InkJoy, Samsung
+  E-Paper, Nixplay, reMarkable and DIY), with systemd services.
+homepage: https://github.com/fayep/Joyous
+license: AGPL-3.0-or-later
+recommends:
+  - bluez
+contents:
+  - { src: "${BIN_DIR}/joyous-hub", dst: /usr/bin/joyous-hub, file_info: { mode: 0755 } }
+  - { src: "${BIN_DIR}/inkjoy-bridge", dst: /usr/bin/inkjoy-bridge, file_info: { mode: 0755 } }
+  - { src: "${BIN_DIR}/samsung-bridge", dst: /usr/bin/samsung-bridge, file_info: { mode: 0755 } }
+  - { src: "${BIN_DIR}/nixplay-bridge", dst: /usr/bin/nixplay-bridge, file_info: { mode: 0755 } }
+  - { src: "${BIN_DIR}/remarkable-bridge", dst: /usr/bin/remarkable-bridge, file_info: { mode: 0755 } }
+  - { src: packaging/linux/systemd/, dst: /usr/lib/systemd/system/, type: tree }
+  - { src: packaging/linux/etc/config.yaml, dst: /etc/joyous/config.yaml, type: config|noreplace, file_info: { mode: 0640 } }
+  - { src: packaging/linux/etc/inkjoy-config.yaml, dst: /etc/joyous/inkjoy-config.yaml, type: config|noreplace, file_info: { mode: 0640 } }
+  - { src: packaging/linux/etc/samsung-config.yaml, dst: /etc/joyous/samsung-config.yaml, type: config|noreplace, file_info: { mode: 0640 } }
+  - { src: packaging/linux/etc/nixplay-config.yaml, dst: /etc/joyous/nixplay-config.yaml, type: config|noreplace, file_info: { mode: 0640 } }
+  - { src: packaging/linux/etc/remarkable-config.yaml, dst: /etc/joyous/remarkable-config.yaml, type: config|noreplace, file_info: { mode: 0640 } }
+  - { src: LICENSE, dst: /usr/share/doc/joyous/LICENSE }
+  - { src: THIRD_PARTY_NOTICES.md, dst: /usr/share/doc/joyous/THIRD_PARTY_NOTICES.md }
+  - { src: packaging/linux/README.md, dst: /usr/share/doc/joyous/README.md }
+  - { src: config.yaml.example, dst: /usr/share/doc/joyous/config.yaml.example }
+  - { src: inkjoy-config.yaml.example, dst: /usr/share/doc/joyous/inkjoy-config.yaml.example }
+  - { src: samsung-config.yaml.example, dst: /usr/share/doc/joyous/samsung-config.yaml.example }
+  - { src: nixplay-config.yaml.example, dst: /usr/share/doc/joyous/nixplay-config.yaml.example }
+  - { src: remarkable-config.yaml.example, dst: /usr/share/doc/joyous/remarkable-config.yaml.example }
+scripts:
+  preinstall: packaging/linux/scripts/preinstall.sh
+  postinstall: packaging/linux/scripts/postinstall.sh
+  preremove: packaging/linux/scripts/preremove.sh
+  postremove: packaging/linux/scripts/postremove.sh

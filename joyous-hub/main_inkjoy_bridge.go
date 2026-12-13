@@ -55,8 +55,10 @@ func main() {
 	hubDataDir := flag.String("hub-data-dir", fileCfg.HubDataDir, "hub data directory (play relay cache + device import)")
 	captureDir := flag.String("capture-dir", fileCfg.CaptureDir, "MQTT capture dir (auto/off)")
 	otaDir := flag.String("ota-dir", fileCfg.OTADir, "OTA capture dir (auto/off)")
+	logDir := flag.String("log-dir", fileCfg.LogDir, "append logs to stdout.log and stderr.log in this directory")
 	flag.String("config", cfgPath, "config file")
 	flag.Parse()
+	startBridgeLogging(*logDir)
 
 	if *bridgeID == "" {
 		*bridgeID = protocol.KindInkJoy

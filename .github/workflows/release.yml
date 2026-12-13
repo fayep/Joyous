@@ -11,7 +11,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - joyous-hub/scripts/package-release.sh
+      - joyous-hub/scripts/package-macos-app.sh
+      - joyous-hub/scripts/package-deb.sh
       - joyous-hub/scripts/build-binary.sh
+      - joyous-hub/macos/**
+      - joyous-hub/packaging/**
       - joyous-hub/Dockerfile
       - joyous-hub/scripts/gen-notices.sh
       - joyous-hub/go.mod
@@ -58,7 +62,38 @@ jobs:
           bash scripts/gen-notices.sh "$RUNNER_TEMP/notices.md"
           diff -u THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/notices.md" || {
             echo "::error::THIRD_PARTY_NOTICES.md is stale: run joyous-hub/scripts/gen-notices.sh"; exit 1; }
+      - name: nfpm (for the .deb)
+        if: matrix.goos == 'linux'
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3
+      # Developer ID signing for Joyous.app, when the certificate secrets are
+      # set: MACOS_CERT_P12 (base64 of the exported .p12) and
+      # MACOS_CERT_PASSWORD. Without them the app is ad-hoc signed.
+      - name: Signing certificate
+        if: matrix.goos == 'darwin'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [[ -n "$MACOS_CERT_P12" ]] || { echo "no MACOS_CERT_P12 secret: ad-hoc signing"; exit 0; }
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpw="$(openssl rand -hex 16)"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          id="$(security find-identity -v -p codesigning "$kc" | sed -nE 's/.*"(Developer ID Application: [^"]+)".*/\1/p' | head -1)"
+          [[ -n "$id" ]] || { echo "::error::no Developer ID Application identity in MACOS_CERT_P12"; exit 1; }
+          echo "SIGN_IDENTITY=$id" >>"$GITHUB_ENV"
       - name: Package
+        env:
+          # Notarise only release tags (PR dry runs still build and sign).
+          NOTARY_APPLE_ID: ${{ startsWith(github.ref, 'refs/tags/') && secrets.NOTARY_APPLE_ID || '' }}
+          NOTARY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.NOTARY_PASSWORD || '' }}
+          NOTARY_TEAM_ID: ${{ startsWith(github.ref, 'refs/tags/') && secrets.NOTARY_TEAM_ID || '' }}
         run: bash scripts/package-release.sh "${{ matrix.goos }}" "${{ matrix.goarch }}" "$VERSION" "$GITHUB_WORKSPACE/dist"
       - name: Linked libraries
         working-directory: dist

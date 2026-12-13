@@ -216,6 +216,18 @@ func logFrameSend(deviceID, imageID, kind string, err error) {
 	log.Printf("frame: send %s %s image=%s ok", kind, deviceID, imageID)
 }
 
+// startBridgeLogging sends a bridge's logs to dir (its config's log_dir) as
+// well as stderr, as the hub's -log-dir does. The packaged macOS app relies on
+// it: a service bundled in an app can't set launchd log paths under ~.
+func startBridgeLogging(dir string) {
+	if dir = strings.TrimSpace(dir); dir == "" {
+		return
+	}
+	if err := setupFileLogging(dir); err != nil {
+		log.Fatalf("log_dir: %v", err)
+	}
+}
+
 func setupFileLogging(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
