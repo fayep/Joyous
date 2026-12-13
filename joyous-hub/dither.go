@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"runtime"
+	"sync"
 	"sync/atomic"
 )
 
@@ -100,7 +101,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	10: LAB -> sRGB rounds to nearest instead of truncating (floatTo8)
 //	11: 28.5" luminance transition from blurred L*, 16 levels (smaller files)
 //	12: parallel Catmull-Rom resize (within 1 level of x/image/draw's)
-const renderVersion = 12
+//	13: photos scanned left to right on every row (no serpentine), in parallel
+const renderVersion = 13
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -157,9 +159,13 @@ func stuckiOptionsInkJoy(pipe ColorPipeline) stuckiOptions {
 // smoother skin and blurred features; the anti-run nudge laid a regular
 // cross-hatch on smooth light skin (lattice energy 0.071 vs 0.041); and with
 // runs gone, the green-ink ban made no difference to colour error.
+//
+// No serpentine: with blue-noise threshold jitter the left-to-right raster
+// scan shows no directional texture (sky ink-pair symmetry between the two
+// diagonals within 0.8% either way on Sutro, lounge and 28.5"), and a raster
+// scan runs as a parallel wavefront (stuckiScanWavefront).
 func stuckiOptionsPhoto(pipe ColorPipeline) stuckiOptions {
 	return stuckiOptions{
-		Serpentine:   true,
 		EdgePreserve: stuckiEdgePreserve,
 		PreDither:    true,
 		DynamicRange: pipe.LABDynamicRangeEnabled,
@@ -841,63 +847,46 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	if opts.ColorDetail > 0 {
 		detail = colorDetailGrid(clean, stuckiColorDetailSigma)
 	}
-	var weights *stuckiWeightPipe
+	var ec *stuckiEdgeCtx
 	if lum != nil {
-		ec := &stuckiEdgeCtx{lum: lum, preserve: opts.EdgePreserve, h: h, w: w}
+		ec = &stuckiEdgeCtx{lum: lum, preserve: opts.EdgePreserve, h: h, w: w}
 		if opts.ColorEdges {
 			ec.img = clean
 		}
-		weights = startStuckiWeights(ec, opts.Serpentine)
 	}
 
 	out := make([][]byte, h)
 	for y := range h {
 		out[y] = make([]byte, w)
-		srcRow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		by := y + 2
-		rtl := opts.Serpentine && y&1 == 1
-		taps := &stuckiTapsLTR
-		if rtl {
-			taps = &stuckiTapsRTL
+	}
+	// step dithers pixel (x, y) and spreads its error with the given taps
+	// and per-pixel tap weights (nil: the plain kernel).
+	step := func(x, y int, taps *[stuckiTapCount]stuckiTap, wrow []float64) {
+		by, bx := y+2, (x+2)*3
+		pr := clamp255(buf[by][bx])
+		pg := clamp255(buf[by][bx+1])
+		pb := clamp255(buf[by][bx+2])
+		pick := [3]float64{pr, pg, pb}
+		if detail != nil {
+			k := opts.ColorDetail
+			d := detail[y][x]
+			pick = [3]float64{pr + k*d[0], pg + k*d[1], pb + k*d[2]}
 		}
-		var wrow []float64
-		if weights != nil {
-			wrow = weights.row(y)
+		sp := src.Pix[src.PixOffset(b.Min.X+x, b.Min.Y+y):]
+		srcPx := [3]float64{float64(sp[0]), float64(sp[1]), float64(sp[2])}
+		idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, opts.ThresholdMod)
+		out[y][x] = byte(idx)
+		wts := &stuckiKernelWeights
+		if wrow != nil {
+			wts = (*[stuckiTapCount]float64)(wrow[x*stuckiTapCount:])
 		}
-		step := func(x int) {
-			bx := (x + 2) * 3
-			pr := clamp255(buf[by][bx])
-			pg := clamp255(buf[by][bx+1])
-			pb := clamp255(buf[by][bx+2])
-			rgb := [3]float64{pr, pg, pb}
-			pick := rgb
-			if detail != nil {
-				k := opts.ColorDetail
-				d := detail[y][x]
-				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
-			}
-			srcPx := [3]float64{float64(srcRow[4*x]), float64(srcRow[4*x+1]), float64(srcRow[4*x+2])}
-			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, opts.ThresholdMod)
-			out[y][x] = byte(idx)
-			wts := &stuckiKernelWeights
-			if wrow != nil {
-				wts = (*[stuckiTapCount]float64)(wrow[x*stuckiTapCount:])
-			}
-			stuckiSpreadError(buf, taps, wts, by, x+2,
-				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2])
-		}
-		if rtl {
-			for x := w - 1; x >= 0; x-- {
-				step(x)
-			}
-		} else {
-			for x := range w {
-				step(x)
-			}
-		}
-		if weights != nil {
-			weights.done()
-		}
+		stuckiSpreadError(buf, taps, wts, by, x+2,
+			pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2])
+	}
+	if opts.Serpentine {
+		stuckiScanSerpentine(h, w, ec, step)
+	} else {
+		stuckiScanWavefront(h, w, ec, step)
 	}
 	return out
 }
@@ -930,23 +919,37 @@ func (ec *stuckiEdgeCtx) rowWeights(dst []float64, y int, rtl bool) {
 		taps = &stuckiTapsRTL
 	}
 	const soft2 = stuckiEdgeSoft * stuckiEdgeSoft
+	// Rows y..y+2 of luminance and (colour edges) RGBA, sliced once.
+	var lums [3][]float64
+	var pix [3][]uint8
+	for r := range 3 {
+		if y+r < ec.h {
+			lums[r] = ec.lum[y+r]
+			if ec.img != nil {
+				b := ec.img.Bounds()
+				pix[r] = ec.img.Pix[ec.img.PixOffset(b.Min.X, b.Min.Y+y+r):]
+			}
+		}
+	}
 	for x := range ec.w {
-		centerLum := ec.lum[y][x]
+		centerLum := lums[0][x]
 		var center [3]float64
 		if ec.img != nil {
-			center = rgbaPixel(ec.img, x, y)
+			p := pix[0][4*x : 4*x+3 : 4*x+3]
+			center = [3]float64{float64(p[0]), float64(p[1]), float64(p[2])}
 		}
 		d := (*[stuckiTapCount]float64)(dst[x*stuckiTapCount:])
 		for i := range taps {
 			t := &taps[i]
 			wt := t.wt
-			nx, ny := x+t.dx, y+t.dy
-			if nx >= 0 && nx < ec.w && ny < ec.h {
-				nl := ec.lum[ny][nx]
+			nx := x + t.dx
+			if nx >= 0 && nx < ec.w && lums[t.dy] != nil {
+				nl := lums[t.dy][nx]
 				if ec.img == nil {
 					wt *= stuckiEdgeAttenuation(centerLum, nl, ec.preserve)
 				} else {
-					n := rgbaPixel(ec.img, nx, ny)
+					p := pix[t.dy][4*nx : 4*nx+3 : 4*nx+3]
+					n := [3]float64{float64(p[0]), float64(p[1]), float64(p[2])}
 					dr, dg, db := center[0]-n[0], center[1]-n[1], center[2]-n[2]
 					l := centerLum - nl
 					// Smooth (attenuation exactly 1) without the square root.
@@ -958,6 +961,107 @@ func (ec *stuckiEdgeCtx) rowWeights(dst []float64, y int, rtl bool) {
 			d[i] = wt
 		}
 	}
+}
+
+// stuckiScanSerpentine runs the scan serially, alternating direction each
+// row; tap weights come from worker goroutines a few rows ahead.
+func stuckiScanSerpentine(h, w int, ec *stuckiEdgeCtx, step func(x, y int, taps *[stuckiTapCount]stuckiTap, wrow []float64)) {
+	var weights *stuckiWeightPipe
+	if ec != nil {
+		weights = startStuckiWeights(ec, true)
+	}
+	for y := range h {
+		var wrow []float64
+		if weights != nil {
+			wrow = weights.row(y)
+		}
+		if y&1 == 1 {
+			for x := w - 1; x >= 0; x-- {
+				step(x, y, &stuckiTapsRTL, wrow)
+			}
+		} else {
+			for x := range w {
+				step(x, y, &stuckiTapsLTR, wrow)
+			}
+		}
+		if weights != nil {
+			weights.done()
+		}
+	}
+}
+
+// stuckiWaveLag is how far ahead the row above must be: pixel (x, y) may be
+// dithered once row y-1 has finished pixels 0..x+stuckiWaveLag-1. Pixel x
+// reads error from row y-1's pixels up to x+2; row y-1's pixel x' adds to
+// row y at x'-2..x'+2 and must do so before pixel x adds to x+1 and x+2
+// (same-row taps), as in a serial scan. A lag of 5 covers both, so every
+// buffer cell receives its additions in serial order: the result is
+// identical to a one-row-at-a-time left-to-right scan.
+const stuckiWaveLag = 5
+
+// stuckiWaveChunk is how many pixels a row finishes between progress
+// updates (a power of two).
+const stuckiWaveChunk = 16
+
+// stuckiWaveWorkers is the number of rows scanned at once (0: GOMAXPROCS).
+// The output does not depend on it.
+var stuckiWaveWorkers = 0
+
+// stuckiScanWavefront runs a left-to-right raster scan with many rows in
+// flight, each trailing the row above by stuckiWaveLag pixels (a wavefront).
+func stuckiScanWavefront(h, w int, ec *stuckiEdgeCtx, step func(x, y int, taps *[stuckiTapCount]stuckiTap, wrow []float64)) {
+	if h == 0 || w == 0 {
+		return
+	}
+	workers := stuckiWaveWorkers
+	if workers <= 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	workers = max(1, min(workers, h))
+	progress := make([]atomic.Int32, h) // pixels finished per row
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var wrow []float64
+			if ec != nil {
+				wrow = make([]float64, w*stuckiTapCount)
+			}
+			for {
+				y := int(next.Add(1) - 1)
+				if y >= h {
+					return
+				}
+				if ec != nil {
+					ec.rowWeights(wrow, y, false)
+				}
+				var above *atomic.Int32
+				if y > 0 {
+					above = &progress[y-1]
+				}
+				ready := 0 // pixels of row y-1 known finished
+				for x := range w {
+					if above != nil {
+						need := min(x+stuckiWaveLag, w)
+						for spin := 0; ready < need; spin++ {
+							if ready = int(above.Load()); ready < need && spin >= 64 {
+								runtime.Gosched()
+							}
+						}
+					}
+					step(x, y, &stuckiTapsLTR, wrow)
+					// Publish progress in chunks: fewer stores to a line the
+					// row below is polling.
+					if x&(stuckiWaveChunk-1) == stuckiWaveChunk-1 || x == w-1 {
+						progress[y].Store(int32(x + 1))
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // stuckiWeightsAhead is how many rows of tap weights may be computed ahead
