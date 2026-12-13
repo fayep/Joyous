@@ -98,7 +98,14 @@ jobs:
       - name: Linked libraries
         working-directory: dist
         run: |
-          mkdir -p /tmp/peek && tar -xzf ./*.tar.gz -C /tmp/peek 2>/dev/null || unzip -qo ./*.zip -d /tmp/peek
+          mkdir -p /tmp/peek
+          if ls ./*.tar.gz >/dev/null 2>&1; then
+            tar -xzf ./*.tar.gz -C /tmp/peek
+          elif command -v unzip >/dev/null; then
+            unzip -qo ./*.zip -d /tmp/peek
+          else
+            7z x -y -o/tmp/peek ./*.zip >/dev/null # Windows runners have no unzip
+          fi
           f=$(find /tmp/peek -name 'joyous-hub*' -type f | head -1)
           case "${{ matrix.goos }}" in
             linux) ldd "$f" ;;
