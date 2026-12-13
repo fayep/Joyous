@@ -1305,11 +1305,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	}
 	if fitDR && !flatRGB {
 		// DR-fitted highlights sit at panel white's L*; see adaptToPanelNeutral.
-		if pipe.TempNeutral > 0 {
-			src = adaptToPanelNeutralStrength(src, displayPalette, pipe.TempNeutral-1)
-		} else {
-			src = adaptToPanelNeutral(src, displayPalette)
-		}
+		src = adaptToPanelNeutral(src, displayPalette)
 	}
 	if flatRGB {
 		opts.ColorDetail = 0
