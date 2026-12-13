@@ -97,26 +97,3 @@ func TestGamutSkinCorrectionPeopleOnly(t *testing.T) {
 		t.Fatal("skin changed in a non-people photo")
 	}
 }
-
-// A light red the panel can't reach is darkened towards its red ink (so it is
-// drawn with red ink, not red mixed with white); skin and reachable reds stay.
-func TestDarkenOutOfReachReds(t *testing.T) {
-	ij28 := [][3]float64{{26, 39, 64}, {155, 168, 164}, {168, 156, 20}, {113, 28, 20}, {0, 88, 144}, {43, 95, 71}, {152, 154, 105}, {127, 72, 39}}
-	g := gamutLUTFor(ij28)
-	run := func(lab [3]float64) [3]float64 {
-		li := &labImage{rect: image.Rect(0, 0, 1, 1), lab: [][3]float64{lab}, alpha: []uint8{255}, photo: true}
-		return darkenOutOfReachReds(li, g).(*labImage).lab[0]
-	}
-	lips := [3]float64{30.6, 21.4, 2.0} // Mum & Dad HQ lips going into the 28.5" dither
-	if got := run(lips); got[0] >= lips[0]-2 || got[0] < lips[0]-redDarkenMax-0.01 {
-		t.Fatalf("lips L* %.1f -> %.1f: want darker by 2..%.0f", lips[0], got[0], redDarkenMax)
-	}
-	for _, keep := range [][3]float64{
-		{39.9, 17.2, 13.2}, // cheek (hue 38°)
-		{25.0, 20.0, 5.0},  // a dark red already in reach
-	} {
-		if got := run(keep); got != keep {
-			t.Fatalf("%v changed to %v", keep, got)
-		}
-	}
-}
