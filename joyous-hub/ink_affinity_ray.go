@@ -410,6 +410,12 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 		down = 10
 	}
 
+	var (
+		walk           *rayWalkRegions
+		colTop, colBot []int
+		touched        []int
+		nComp          int
+	)
 	seen := make([]bool, w*h)
 	comp := make([]int, 0, 64)
 	stack := make([]int, 0, 64)
@@ -481,71 +487,55 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 		}
 
 		// Walk the chromatic face (shadow + chalk cheek). Do not walk pale
-		// haze — that is how sky next to a head got a peach column.
-		inside := make([]bool, w*h)
-		q := append([]int(nil), comp...)
-		for _, idx := range comp {
-			inside[idx] = true
+		// haze — that is how sky next to a head got a peach column. The walk
+		// from a component reaches exactly the walkable regions touching it,
+		// so it is the component plus those whole regions; their extents are
+		// precomputed once (rayWalkRegions) instead of flooding them again for
+		// every component.
+		if walk == nil {
+			walk = newRayWalkRegions(cls, w, h)
+			colTop = make([]int, w)
+			colBot = make([]int, w)
 		}
-		inMinX, inMaxX, inMinY, inMaxY := minX, maxX, minY, maxY
-		for qi := 0; qi < len(q); qi++ {
-			cur := q[qi]
-			cx, cy := cur%w, cur/w
-			for _, d := range [][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
-				nx, ny := cx+d[0], cy+d[1]
-				if nx < 0 || ny < 0 || nx >= w || ny >= h {
-					continue
-				}
-				ni := ny*w + nx
-				if inside[ni] {
-					continue
-				}
-				// Not foliage or pale haze, and chromatic face skin or chalk cheek.
-				if k := cls[ni]; k&(rayClsFoliage|rayClsPaleHi) != 0 || k&rayClsWalk == 0 {
-					continue
-				}
-				inside[ni] = true
-				q = append(q, ni)
-				if nx < inMinX {
-					inMinX = nx
-				}
-				if nx > inMaxX {
-					inMaxX = nx
-				}
-				if ny < inMinY {
-					inMinY = ny
-				}
-				if ny > inMaxY {
-					inMaxY = ny
-				}
+		inMinX, inMaxX := minX, maxX
+		touched = touched[:0]
+		for _, idx := range comp {
+			cx, cy := idx%w, idx/w
+			if cx+1 < w {
+				touched = walk.touch(touched, idx+1, nComp)
+			}
+			if cx > 0 {
+				touched = walk.touch(touched, idx-1, nComp)
+			}
+			if cy+1 < h {
+				touched = walk.touch(touched, idx+w, nComp)
+			}
+			if cy > 0 {
+				touched = walk.touch(touched, idx-w, nComp)
 			}
 		}
-		colTop := make([]int, w)
-		colBot := make([]int, w)
-		for x := 0; x < w; x++ {
+		nComp++
+		for _, r := range touched {
+			inMinX = min(inMinX, walk.minX[r])
+			inMaxX = max(inMaxX, walk.maxX[r])
+		}
+		pad := 8
+		x0 := max(inMinX-pad, 0)
+		x1 := min(inMaxX+pad, w-1)
+		for x := x0; x <= x1; x++ {
 			colTop[x] = 0xffff
 			colBot[x] = -1
 		}
-		for _, idx := range q {
+		for _, idx := range comp {
 			sx, sy := idx%w, idx/w
-			if sy < colTop[sx] {
-				colTop[sx] = sy
-			}
-			if sy > colBot[sx] {
-				colBot[sx] = sy
-			}
+			colTop[sx] = min(colTop[sx], sy)
+			colBot[sx] = max(colBot[sx], sy)
 			if m.wt[idx] < 1 {
 				m.wt[idx] = 1
 			}
 		}
-		pad := 8
-		x0 := inMinX - pad
-		if x0 < 0 {
-			x0 = 0
-		}
-		x1 := inMaxX + pad
-		if x1 >= w {
-			x1 = w - 1
+		for _, r := range touched {
+			walk.merge(r, colTop, colBot, m.wt)
 		}
 		for xx := x0; xx <= x1; xx++ {
 			if colTop[xx] != 0xffff {
@@ -630,10 +620,117 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 				}
 			}
 		}
-		_ = inMinY
-		_ = inMaxY
 	}
 	return m
+}
+
+// rayWalkRegions labels, once, the 4-connected regions of walkable face
+// pixels (chromatic skin or chalk cheek, not foliage or pale haze), with each
+// region's column span, per-column top and bottom row, and pixel list.
+type rayWalkRegions struct {
+	label          []int32 // -1: not walkable
+	minX, maxX     []int
+	colOff         []int // region r's column x: colTop/colBot[colOff[r]+x-minX[r]]
+	colTop, colBot []int
+	pixOff         []int // region r's pixels: pix[pixOff[r]:pixOff[r+1]]
+	pix            []int
+	seen           []int // 1 + the last component that touched the region
+	marked         []bool
+}
+
+func rayWalkable(k uint8) bool {
+	return k&(rayClsFoliage|rayClsPaleHi) == 0 && k&rayClsWalk != 0
+}
+
+func newRayWalkRegions(cls []uint8, w, h int) *rayWalkRegions {
+	r := &rayWalkRegions{label: make([]int32, w*h)}
+	for i := range r.label {
+		r.label[i] = -1
+	}
+	var stack []int
+	visit := func(ni int, id int32) {
+		if r.label[ni] < 0 && rayWalkable(cls[ni]) {
+			r.label[ni] = id
+			stack = append(stack, ni)
+		}
+	}
+	for i, k := range cls {
+		if r.label[i] >= 0 || !rayWalkable(k) {
+			continue
+		}
+		id := int32(len(r.minX))
+		start := len(r.pix)
+		minX, maxX := w, -1
+		r.label[i] = id
+		stack = append(stack[:0], i)
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			r.pix = append(r.pix, cur)
+			cx, cy := cur%w, cur/w
+			minX, maxX = min(minX, cx), max(maxX, cx)
+			if cx+1 < w {
+				visit(cur+1, id)
+			}
+			if cx > 0 {
+				visit(cur-1, id)
+			}
+			if cy+1 < h {
+				visit(cur+w, id)
+			}
+			if cy > 0 {
+				visit(cur-w, id)
+			}
+		}
+		r.pixOff = append(r.pixOff, start)
+		r.minX = append(r.minX, minX)
+		r.maxX = append(r.maxX, maxX)
+		off := len(r.colTop)
+		r.colOff = append(r.colOff, off)
+		for range maxX - minX + 1 {
+			r.colTop = append(r.colTop, 0xffff)
+			r.colBot = append(r.colBot, -1)
+		}
+		for _, p := range r.pix[start:] {
+			c := off + p%w - minX
+			r.colTop[c] = min(r.colTop[c], p/w)
+			r.colBot[c] = max(r.colBot[c], p/w)
+		}
+	}
+	r.pixOff = append(r.pixOff, len(r.pix))
+	r.seen = make([]int, len(r.minX))
+	r.marked = make([]bool, len(r.minX))
+	return r
+}
+
+// touch appends pixel i's region to list unless component comp already has it.
+func (r *rayWalkRegions) touch(list []int, i, comp int) []int {
+	id := r.label[i]
+	if id < 0 || r.seen[id] == comp+1 {
+		return list
+	}
+	r.seen[id] = comp + 1
+	return append(list, int(id))
+}
+
+// merge folds region id into a component's column extents and raises its
+// pixels' mask weight to at least 1 (only once: the raise is idempotent).
+func (r *rayWalkRegions) merge(id int, colTop, colBot []int, wt []float32) {
+	off, x0 := r.colOff[id], r.minX[id]
+	for x := x0; x <= r.maxX[id]; x++ {
+		c := off + x - x0
+		colTop[x] = min(colTop[x], r.colTop[c])
+		colBot[x] = max(colBot[x], r.colBot[c])
+	}
+	if r.marked[id] {
+		return
+	}
+	r.marked[id] = true
+	for _, p := range r.pix[r.pixOff[id]:r.pixOff[id+1]] {
+		if wt[p] < 1 {
+			wt[p] = 1
+		}
+	}
 }
 
 func hasRole(roles []rayRole, want rayRole) bool {

@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"runtime"
+	"sync/atomic"
 )
 
 // PaletteInkJoy holds legacy physical ink RGB (use PaletteInkJoyDisplay for dither).
@@ -839,10 +841,13 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	if opts.ColorDetail > 0 {
 		detail = colorDetailGrid(clean, stuckiColorDetailSigma)
 	}
-	ec := &stuckiEdgeCtx{lum: lum, preserve: opts.EdgePreserve, h: h, w: w}
-	if opts.ColorEdges && lum != nil && opts.EdgePreserve > 0 {
-		ec.img = clean
-		ec.smooth = stuckiSmoothTaps(clean, lum)
+	var weights *stuckiWeightPipe
+	if lum != nil {
+		ec := &stuckiEdgeCtx{lum: lum, preserve: opts.EdgePreserve, h: h, w: w}
+		if opts.ColorEdges {
+			ec.img = clean
+		}
+		weights = startStuckiWeights(ec, opts.Serpentine)
 	}
 
 	out := make([][]byte, h)
@@ -851,6 +856,14 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		srcRow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
 		by := y + 2
 		rtl := opts.Serpentine && y&1 == 1
+		taps := &stuckiTapsLTR
+		if rtl {
+			taps = &stuckiTapsRTL
+		}
+		var wrow []float64
+		if weights != nil {
+			wrow = weights.row(y)
+		}
 		step := func(x int) {
 			bx := (x + 2) * 3
 			pr := clamp255(buf[by][bx])
@@ -866,17 +879,24 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 			srcPx := [3]float64{float64(srcRow[4*x]), float64(srcRow[4*x+1]), float64(srcRow[4*x+2])}
 			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, opts.ThresholdMod)
 			out[y][x] = byte(idx)
-			stuckiSpreadError(buf, ec, by, x+2, x, y,
-				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2], rtl)
+			wts := &stuckiKernelWeights
+			if wrow != nil {
+				wts = (*[stuckiTapCount]float64)(wrow[x*stuckiTapCount:])
+			}
+			stuckiSpreadError(buf, taps, wts, by, x+2,
+				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2])
 		}
 		if rtl {
 			for x := w - 1; x >= 0; x-- {
 				step(x)
 			}
-			continue
+		} else {
+			for x := range w {
+				step(x)
+			}
 		}
-		for x := range w {
-			step(x)
+		if weights != nil {
+			weights.done()
 		}
 	}
 	return out
@@ -894,80 +914,114 @@ func rgbaPixel(img *image.RGBA, x, y int) [3]float64 {
 type stuckiEdgeCtx struct {
 	lum      [][]float64
 	img      *image.RGBA // colour edges measured here (nil: luminance only)
-	smooth   [][]uint16  // per pixel: tap offsets known to be smooth (see stuckiSmoothTaps)
 	preserve float64
 	h, w     int
 }
 
-// stuckiTapBit indexes the 14 neighbour offsets either serpentine direction's
-// Stucki taps can reach: dy=0, dx∈{-2,-1,1,2}; dy=1,2, dx∈-2..2.
-func stuckiTapBit(dy, dx int) uint16 {
-	if dy == 0 {
-		if dx < 0 {
-			return 1 << (dx + 2)
-		}
-		return 1 << (dx + 1)
+// rowWeights fills dst[x*stuckiTapCount+i] with the weight of tap i for
+// every pixel of row y scanned in the given direction: the kernel weight
+// times the edge attenuation towards that neighbour. It reads only the
+// source image, never the running error, so rows can be computed ahead of
+// the serial scan on other goroutines; the products are the ones the scan
+// used to form inline, so renders are unchanged.
+func (ec *stuckiEdgeCtx) rowWeights(dst []float64, y int, rtl bool) {
+	taps := &stuckiTapsLTR
+	if rtl {
+		taps = &stuckiTapsRTL
 	}
-	return 1 << (4 + (dy-1)*5 + dx + 2)
-}
-
-// stuckiSmoothTaps precomputes, rows in parallel, which neighbour taps of
-// each pixel are smooth (colour and luminance differences both within
-// stuckiEdgeSoft: full error transfer), so the serial diffusion loop only
-// does the attenuation maths across real edges. A smooth tap is exactly one
-// where stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(...)) would return 1.
-func stuckiSmoothTaps(img *image.RGBA, lum [][]float64) [][]uint16 {
-	h := len(lum)
-	if h == 0 {
-		return nil
-	}
-	w := len(lum[0])
-	out := make([][]uint16, h)
 	const soft2 = stuckiEdgeSoft * stuckiEdgeSoft
-	parallelRows(h, func(y0, y1 int) {
-		for y := y0; y < y1; y++ {
-			out[y] = make([]uint16, w)
-			for x := range w {
-				c := rgbaPixel(img, x, y)
-				cl := lum[y][x]
-				var m uint16
-				for dy := 0; dy <= 2; dy++ {
-					ny := y + dy
-					if ny >= h {
-						break
-					}
-					for dx := -2; dx <= 2; dx++ {
-						if dy == 0 && dx == 0 {
-							continue
-						}
-						nx := x + dx
-						if nx < 0 || nx >= w {
-							continue
-						}
-						n := rgbaPixel(img, nx, ny)
-						dr, dg, db := c[0]-n[0], c[1]-n[1], c[2]-n[2]
-						l := cl - lum[ny][nx]
-						if (dr*dr+dg*dg+db*db)/3 <= soft2 && l <= stuckiEdgeSoft && l >= -stuckiEdgeSoft {
-							m |= stuckiTapBit(dy, dx)
-						}
+	for x := range ec.w {
+		centerLum := ec.lum[y][x]
+		var center [3]float64
+		if ec.img != nil {
+			center = rgbaPixel(ec.img, x, y)
+		}
+		d := (*[stuckiTapCount]float64)(dst[x*stuckiTapCount:])
+		for i := range taps {
+			t := &taps[i]
+			wt := t.wt
+			nx, ny := x+t.dx, y+t.dy
+			if nx >= 0 && nx < ec.w && ny < ec.h {
+				nl := ec.lum[ny][nx]
+				if ec.img == nil {
+					wt *= stuckiEdgeAttenuation(centerLum, nl, ec.preserve)
+				} else {
+					n := rgbaPixel(ec.img, nx, ny)
+					dr, dg, db := center[0]-n[0], center[1]-n[1], center[2]-n[2]
+					l := centerLum - nl
+					// Smooth (attenuation exactly 1) without the square root.
+					if (dr*dr+dg*dg+db*db)/3 > soft2 || l > stuckiEdgeSoft || l < -stuckiEdgeSoft {
+						wt *= stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(center, n, centerLum, nl), ec.preserve)
 					}
 				}
-				out[y][x] = m
 			}
+			d[i] = wt
 		}
-	})
-	return out
+	}
 }
 
-// stuckiTap is one Stucki error tap: offset from the current pixel, weight,
-// and its bit in the smooth-tap mask.
+// stuckiWeightsAhead is how many rows of tap weights may be computed ahead
+// of the scan (ring buffer size).
+const stuckiWeightsAhead = 32
+
+// stuckiWeightPipe computes rowWeights on worker goroutines, up to
+// stuckiWeightsAhead rows ahead of the serial error-diffusion scan, which
+// takes each row with row(y) and hands its slot back with done().
+type stuckiWeightPipe struct {
+	ring  [stuckiWeightsAhead][]float64
+	ready []chan struct{}
+	slots chan struct{}
+	next  atomic.Int64
+}
+
+func startStuckiWeights(ec *stuckiEdgeCtx, serpentine bool) *stuckiWeightPipe {
+	p := &stuckiWeightPipe{
+		ready: make([]chan struct{}, ec.h),
+		slots: make(chan struct{}, stuckiWeightsAhead),
+	}
+	for y := range p.ready {
+		p.ready[y] = make(chan struct{})
+	}
+	for i := range p.ring {
+		p.ring[i] = make([]float64, ec.w*stuckiTapCount)
+		p.slots <- struct{}{}
+	}
+	workers := max(1, min(runtime.GOMAXPROCS(0)-1, ec.h))
+	for range workers {
+		go func() {
+			for {
+				<-p.slots
+				y := int(p.next.Add(1) - 1)
+				if y >= ec.h {
+					return
+				}
+				ec.rowWeights(p.ring[y%stuckiWeightsAhead], y, serpentine && y&1 == 1)
+				close(p.ready[y])
+			}
+		}()
+	}
+	return p
+}
+
+// row waits for row y's weights; rows must be taken in order, each followed
+// by done().
+func (p *stuckiWeightPipe) row(y int) []float64 {
+	<-p.ready[y]
+	return p.ring[y%stuckiWeightsAhead]
+}
+
+// done frees the current row's slot for the row stuckiWeightsAhead later.
+func (p *stuckiWeightPipe) done() { p.slots <- struct{}{} }
+
+// stuckiTap is one Stucki error tap: offset from the current pixel and weight.
 type stuckiTap struct {
 	dy, dx int
 	wt     float64
-	bit    uint16
 }
 
-func makeStuckiTaps(dir int) [12]stuckiTap {
+const stuckiTapCount = 12
+
+func makeStuckiTaps(dir int) [stuckiTapCount]stuckiTap {
 	const sA, sB, sC, sD = 8.0 / 42, 4.0 / 42, 2.0 / 42, 1.0 / 42
 	// Kernel (dir = +1 is left to right; serpentine rows mirror dx):
 	//	. . * A B
@@ -975,61 +1029,41 @@ func makeStuckiTaps(dir int) [12]stuckiTap {
 	//	D C B C D
 	// The order is fixed: it is the order error is added, so changing it
 	// would change floating-point sums and therefore renders.
-	taps := [12]stuckiTap{
-		{0, 1, sA, 0}, {0, 2, sB, 0},
-		{1, -2, sC, 0}, {1, -1, sB, 0}, {1, 0, sA, 0}, {1, 1, sB, 0}, {1, 2, sC, 0},
-		{2, -2, sD, 0}, {2, -1, sC, 0}, {2, 0, sB, 0}, {2, 1, sC, 0}, {2, 2, sD, 0},
+	taps := [stuckiTapCount]stuckiTap{
+		{0, 1, sA}, {0, 2, sB},
+		{1, -2, sC}, {1, -1, sB}, {1, 0, sA}, {1, 1, sB}, {1, 2, sC},
+		{2, -2, sD}, {2, -1, sC}, {2, 0, sB}, {2, 1, sC}, {2, 2, sD},
 	}
 	if dir < 0 {
 		// Right to left, in the order the RTL pass always added them.
-		taps = [12]stuckiTap{
-			{0, -1, sA, 0}, {0, -2, sB, 0},
-			{1, 2, sC, 0}, {1, 1, sB, 0}, {1, 0, sA, 0}, {1, -1, sB, 0}, {1, -2, sC, 0},
-			{2, 2, sD, 0}, {2, 1, sC, 0}, {2, 0, sB, 0}, {2, -1, sC, 0}, {2, -2, sD, 0},
+		taps = [stuckiTapCount]stuckiTap{
+			{0, -1, sA}, {0, -2, sB},
+			{1, 2, sC}, {1, 1, sB}, {1, 0, sA}, {1, -1, sB}, {1, -2, sC},
+			{2, 2, sD}, {2, 1, sC}, {2, 0, sB}, {2, -1, sC}, {2, -2, sD},
 		}
-	}
-	for i := range taps {
-		taps[i].bit = stuckiTapBit(taps[i].dy, taps[i].dx)
 	}
 	return taps
 }
 
 var stuckiTapsLTR, stuckiTapsRTL = makeStuckiTaps(1), makeStuckiTaps(-1)
 
-// stuckiSpreadError distributes quantization error over the Stucki taps,
-// attenuated across edges when ec.preserve > 0. buf has two pixels of padding
-// on every side, so every tap lands inside it; only edge attenuation needs the
-// neighbour to be inside the image.
-func stuckiSpreadError(buf [][]float64, ec *stuckiEdgeCtx, by, xc, cx, cy int, er, eg, eb float64, rtl bool) {
-	taps := &stuckiTapsLTR
-	if rtl {
-		taps = &stuckiTapsRTL
+// stuckiKernelWeights are the tap weights without edge preservation (the
+// same in both directions: RTL mirrors dx only).
+var stuckiKernelWeights = func() (w [stuckiTapCount]float64) {
+	for i, t := range stuckiTapsLTR {
+		w[i] = t.wt
 	}
-	edges := ec.lum != nil && ec.preserve > 0
-	var centerLum float64
-	var smooth uint16
-	var center [3]float64
-	if edges {
-		centerLum = ec.lum[cy][cx]
-		if ec.img != nil {
-			smooth = ec.smooth[cy][cx]
-			center = rgbaPixel(ec.img, cx, cy)
-		}
-	}
+	return
+}()
+
+// stuckiSpreadError distributes quantization error over the Stucki taps with
+// the given per-tap weights (stuckiKernelWeights, or edge-attenuated ones from
+// rowWeights). buf has two pixels of padding on every side, so every tap lands
+// inside it.
+func stuckiSpreadError(buf [][]float64, taps *[stuckiTapCount]stuckiTap, wts *[stuckiTapCount]float64, by, xc int, er, eg, eb float64) {
 	for i := range taps {
 		t := &taps[i]
-		wt := t.wt
-		if edges {
-			nx, ny := cx+t.dx, cy+t.dy
-			if nx >= 0 && nx < ec.w && ny < ec.h {
-				if ec.img == nil {
-					wt *= stuckiEdgeAttenuation(centerLum, ec.lum[ny][nx], ec.preserve)
-				} else if smooth&t.bit == 0 {
-					// Not smooth (stuckiSmoothTaps): the full edge maths.
-					wt *= stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(center, rgbaPixel(ec.img, nx, ny), centerLum, ec.lum[ny][nx]), ec.preserve)
-				}
-			}
-		}
+		wt := wts[i]
 		row := buf[by+t.dy]
 		base := (xc + t.dx) * 3
 		row[base] += er * wt
