@@ -33,3 +33,27 @@ func TestPickLabMatchesExactConversion(t *testing.T) {
 func sq3(a, b [3]float64) float64 {
 	return (a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])
 }
+
+// Skin with a violet cast (Dad in Mum & Dad @ Winery) is LAB-nearest the
+// lounge's dark blue ink, but must not be drawn with it: a third of his face
+// became blue dots. Blue is not among the three RGB-nearest inks for these.
+func TestPerceptualInkKeepsDarkBlueOutOfSkin(t *testing.T) {
+	lounge := [][3]float64{{30, 33, 50}, {151, 165, 163}, {166, 156, 26}, {108, 34, 27}, {0, 84, 132}, {52, 97, 87}}
+	const blue = 4
+	labC := paletteLab(lounge)
+	for _, skin := range [][3]float64{{110, 90, 115}, {115, 90, 120}, {110, 95, 115}} {
+		l := pickLab(skin)
+		nearest, nd := -1, math.Inf(1)
+		for i, q := range labC {
+			if d := sq3(l, q); d < nd {
+				nearest, nd = i, d
+			}
+		}
+		if nearest != blue {
+			t.Fatalf("premise: %v should be LAB-nearest the blue ink, got %d", skin, nearest)
+		}
+		if got := nearestColorThresholdModPeach(skin, skin, 0, lounge, labC, 0, 0, 0); got == blue {
+			t.Fatalf("violet-tinted skin %v drawn with the dark blue ink", skin)
+		}
+	}
+}

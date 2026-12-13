@@ -1905,8 +1905,9 @@ func nearestColor(rgb [3]float64, palette [][3]float64) int {
 // error-diffused sample. Diffusion error still uses the unmodulated sample
 // (caller responsibility).
 //
-// With palLab (the palette's LAB) the two nearest inks are found by LAB
-// distance (see perceptual_ink.go); the modulation itself stays in RGB.
+// With palLab (the palette's LAB) the two inks are the LAB-nearest of the
+// perceptualCandidates RGB-nearest (see perceptual_ink.go), and the
+// modulation measures between them in LAB.
 func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette, palLab [][3]float64, x, y int, strength float64) int {
 	if strength <= 0 && palLab == nil {
 		return nearestColor(rgb, palette)
@@ -1914,12 +1915,17 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 	best, second := 0, -1
 	bestD, secondD := math.MaxFloat64, math.MaxFloat64
 	var pl [3]float64
+	var candidate uint8 // bit i: ink i may be chosen (perceptual choice)
 	if palLab != nil {
 		pl = pickLab(rgb)
+		candidate = rgbNearestSet(rgb, palette, perceptualCandidates)
 	}
 	for i, c := range palette {
 		var d float64
 		if palLab != nil {
+			if candidate&(1<<i) == 0 {
+				continue
+			}
 			q := palLab[i]
 			e0, e1, e2 := pl[0]-q[0], pl[1]-q[1], pl[2]-q[2]
 			d = e0*e0 + e1*e1 + e2*e2

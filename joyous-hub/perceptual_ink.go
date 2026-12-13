@@ -2,18 +2,28 @@ package main
 
 import "sync"
 
-// Perceptual ink choice. The dither picks each pixel's ink (and the second
-// candidate for threshold modulation) by CIELAB distance rather than RGB
-// distance; the error it diffuses stays in RGB. In RGB a dusky pink lipstick
-// is nearer the 28.5"'s brown ink than its red, so lips were drawn in brown
-// and white dots and came out paler than the skin; by eye the red is nearer.
-// On 23 photos (with capped chroma compensation) colour error fell from 8.14
-// to 6.83 Δab on the lounge and 7.56 to 5.91 on the 28.5", hue error 20° ->
-// 16° and 18° -> 13°.
+// Perceptual ink choice. Among the perceptualCandidates inks nearest in RGB,
+// the dither picks each pixel's ink (and the second candidate for threshold
+// modulation) by CIELAB distance; the error it diffuses stays in RGB.
+//
+// In RGB a dusky pink lipstick is nearer the 28.5"'s brown ink than its red,
+// so lips were drawn in brown and white dots and came out paler than the
+// skin; by eye the red is nearer, and it is among the three RGB-nearest.
+// Choosing by LAB among all inks went too far: light skin with a violet cast
+// (Dad in Mum & Dad @ Winery) matched the dark blue ink best on average and
+// a third of his face became blue dots. Limiting the choice to the RGB-nearest
+// three keeps dark inks out of light areas (blue ink in his face 33% -> 3%).
+//
+// On 23 photos, against RGB choice: lounge Δab 8.14 -> 6.51, hue error
+// 20.3° -> 15.3°; 28.5" 7.56 -> 6.25, 18.0° -> 15.2°. Lips render ~8 L*
+// darker than the foundation on both panels (was 3.5-4).
 //
 // The pixel's LAB comes from a 64-level-per-channel table (error under about
 // 1 ΔE), so the serial scan pays a lookup instead of three powers.
 const inkLabLevels = 64
+
+// perceptualCandidates is how many RGB-nearest inks LAB chooses among.
+const perceptualCandidates = 3
 
 var (
 	inkLabOnce sync.Once
@@ -55,4 +65,24 @@ func paletteLab(pal [][3]float64) [][3]float64 {
 		out[i] = srgbToLAB(unitRGB(p))
 	}
 	return out
+}
+
+// rgbNearestSet returns a bit set of the k inks nearest rgb in RGB.
+func rgbNearestSet(rgb [3]float64, pal [][3]float64, k int) uint8 {
+	var d [8]float64
+	for i, c := range pal {
+		dr, dg, db := rgb[0]-c[0], rgb[1]-c[1], rgb[2]-c[2]
+		d[i] = dr*dr + dg*dg + db*db
+	}
+	var set uint8
+	for range min(k, len(pal)) {
+		best := -1
+		for i := range pal {
+			if set&(1<<i) == 0 && (best < 0 || d[i] < d[best]) {
+				best = i
+			}
+		}
+		set |= 1 << best
+	}
+	return set
 }
