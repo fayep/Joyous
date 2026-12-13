@@ -22,6 +22,7 @@ type ColorPipeline struct {
 	ChromaCompensation     bool
 	AutoWhiteBalance       bool
 	chromaGains            *chromaGains // set by StuckiTwoPalette for the display palette
+	chromaCap              *gamutLUT    // the panel's reach: compensation stops there
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

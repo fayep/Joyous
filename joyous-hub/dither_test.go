@@ -535,7 +535,7 @@ func TestNearestColorThresholdModCanDiffer(t *testing.T) {
 	flipped := 0
 	for y := 0; y < 32; y++ {
 		for x := 0; x < 32; x++ {
-			if nearestColorThresholdModPeach(rgb, rgb, peachW(rgb), PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength) != base {
+			if nearestColorThresholdModPeach(rgb, rgb, peachW(rgb), PaletteInkJoyDisplay[:], nil, x, y, stuckiThresholdModStrength) != base {
 				flipped++
 			}
 		}
