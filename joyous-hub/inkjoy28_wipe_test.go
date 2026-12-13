@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-// Luminance steps run black → 1 … white → 31 and are never 0.
+// Luminance steps run black → 1 … white → 31, are never 0, and use at most
+// wipe28Levels distinct values.
 func TestLuminanceSteps28(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 256, 1))
 	for x := range 256 {
@@ -20,9 +21,38 @@ func TestLuminanceSteps28(t *testing.T) {
 	if steps[0] != 1 || steps[255] != 31 {
 		t.Fatalf("black → %d, white → %d; want 1 and 31", steps[0], steps[255])
 	}
+	seen := map[byte]bool{}
 	for x := 1; x < 256; x++ {
 		if steps[x] < steps[x-1] || steps[x] < 1 || steps[x] > 31 {
 			t.Fatalf("step at gray %d = %d (prev %d)", x, steps[x], steps[x-1])
+		}
+		seen[steps[x]] = true
+	}
+	if len(seen) > wipe28Levels {
+		t.Fatalf("%d distinct steps, want at most %d", len(seen), wipe28Levels)
+	}
+}
+
+// Fine texture doesn't reach the steps: a 1-pixel checkerboard of dark and
+// light greys comes out as one flat mid step, not alternating ones.
+func TestLuminanceSteps28IgnoresTexture(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			v := uint8(80)
+			if (x+y)%2 == 0 {
+				v = 170
+			}
+			img.Set(x, y, color.RGBA{v, v, v, 255})
+		}
+	}
+	steps := luminanceSteps28(img)
+	first := steps[32][32]
+	for y := 16; y < 48; y++ {
+		for x := 16; x < 48; x++ {
+			if steps[y][x] != first {
+				t.Fatalf("step varies with texture: (%d,%d)=%d vs %d", x, y, steps[y][x], first)
+			}
 		}
 	}
 }

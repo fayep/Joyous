@@ -96,7 +96,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	8: gap-free gamut LUT; hue-preserving skin compression in people photos
 //	9: one float LAB buffer through the pipeline (no 8-bit rounding between stages)
 //	10: LAB -> sRGB rounds to nearest instead of truncating (floatTo8)
-const renderVersion = 10
+//	11: 28.5" luminance transition from blurred L*, 16 levels (smaller files)
+const renderVersion = 11
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
