@@ -311,9 +311,10 @@ func pushSamsungContent(ctx context.Context, ip, contentJSONURL, pin, wifiMAC st
 	delay := time.Duration(sleepAfterSec) * time.Second
 	pinCopy := pin
 	fn := sleepFn
+	scheduled := time.Now()
 	go func(seq uint64) {
 		time.Sleep(delay)
-		if currentSleepAfterPushSeq(ip) != seq {
+		if !holdSleepOnUSB(ip, pinCopy, seq, scheduled) {
 			logOutbound("mdc sleep after push skipped ip=%s (superseded)", ip)
 			return
 		}

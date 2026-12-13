@@ -84,9 +84,10 @@ func rescheduleSamsungSleepAfterPull(hub *Hub, dev *Device, ip string) {
 	}
 	delay := time.Duration(sleepAfter) * time.Second
 	pin := dev.MDCPin
+	scheduled := time.Now()
 	go func(seq uint64) {
 		time.Sleep(delay)
-		if currentSleepAfterPushSeq(ip) != seq {
+		if !holdSleepOnUSB(ip, pin, seq, scheduled) {
 			logOutbound("mdc sleep after pull skipped ip=%s (superseded)", ip)
 			return
 		}
