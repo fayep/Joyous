@@ -102,7 +102,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	11: 28.5" luminance transition from blurred L*, 16 levels (smaller files)
 //	12: parallel Catmull-Rom resize (within 1 level of x/image/draw's)
 //	13: photos scanned left to right on every row (no serpentine), in parallel
-const renderVersion = 13
+//	14: per-panel per-hue chroma compensation; automatic white balance of cool
+//	    casts; the per-image chroma boost is now 1.15x on top
+const renderVersion = 14
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1237,7 +1239,16 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	// (see labImage); they come back to 8-bit sRGB once for the dither and
 	// once for detailSrc.
 	if !flatRGB && moreColorsThan(img, 6) {
-		img = toLabImage(img)
+		li := toLabImage(img)
+		if pipe.AutoWhiteBalance {
+			if g, ok := whiteBalanceGains(li); ok {
+				li = applyWhiteBalance(li, g)
+			}
+		}
+		img = li
+		if pipe.ChromaCompensation {
+			pipe.chromaGains = chromaGainsFor(displayPalette)
+		}
 	}
 	if shouldSharpen(pipe, img, flatRGB) {
 		img = sharpenL(img, pipe.SharpenAmount, pipe.SharpenRadius, sharpenThresholdL)
@@ -1456,11 +1467,16 @@ func ApplyLABProcessing(img image.Image, pipe ColorPipeline, displayPalette [][3
 		outLoL, outHiL := displayPaletteDRRange(displayPalette)
 		working = applyLABDynamicRangeFit(working, pipe, outLoL, outHiL)
 	}
-	if !pipe.LABChromaEnabled && !pipe.LABHighlightEnabled && !pipe.LABShadowEnabled {
+	if !pipe.LABChromaEnabled && pipe.chromaGains == nil && !pipe.LABHighlightEnabled && !pipe.LABShadowEnabled {
 		return working
 	}
 
 	return labMap(working, func(_, _ int, lab *[3]float64) bool {
+		if g := pipe.chromaGains; g != nil {
+			k := g.at(*lab)
+			lab[1] *= k
+			lab[2] *= k
+		}
 		if pipe.LABChromaEnabled && pipe.LABChromaStrength > 0 {
 			chroma := 1.0 + 0.3*pipe.LABChromaStrength
 			lab[1] *= chroma
