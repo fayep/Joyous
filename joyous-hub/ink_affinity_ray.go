@@ -289,6 +289,62 @@ func buildRayFaceMask(img image.Image, field rayField) rayMask {
 // buildRayFaceMask walks the chromatic face from flesh seeds, then grows
 // up the same columns onto sunlit forehead chalk. It does not dilate into
 // pale sky beside the head or down into a grey jacket.
+// Per-pixel colour classes the face-mask walk tests, precomputed in parallel
+// (rayPixelClasses): the classifiers are pure functions of a pixel's LAB but
+// the walk is serial and visits pixels repeatedly, so calling them inline
+// (each recomputing hue and chroma with atan2/hypot) was ~85% of a people
+// photo's render time.
+const (
+	rayClsFleshSeed  uint8 = 1 << iota // isRayFleshSeedLAB
+	rayClsSkinOrFace                   // isSkinRayLAB || isFaceSkinLAB
+	rayClsFoliage                      // isFoliageLAB
+	rayClsPaleHi                       // isRayPaleHighlightLAB
+	rayClsFaceSkin                     // isFaceSkinLAB
+	rayClsChalk                        // isChalkFaceLAB
+	rayClsWalk                         // face walk may enter (see buildRayFaceMaskLAB)
+	rayClsGreyish                      // a* < 1 and chroma < 12
+)
+
+func rayPixelClasses(g *labGrid) []uint8 {
+	w, h := g.rect.Dx(), g.rect.Dy()
+	cls := make([]uint8, w*h)
+	parallelRows(h, func(y0, y1 int) {
+		for i := y0 * w; i < y1*w; i++ {
+			lab := g.lab[i]
+			var c uint8
+			if isRayFleshSeedLAB(lab) {
+				c |= rayClsFleshSeed
+			}
+			if isSkinRayLAB(lab) || isFaceSkinLAB(lab) {
+				c |= rayClsSkinOrFace
+			}
+			if isFoliageLAB(lab) {
+				c |= rayClsFoliage
+			}
+			if isRayPaleHighlightLAB(lab) {
+				c |= rayClsPaleHi
+			}
+			face := isFaceSkinLAB(lab)
+			if face {
+				c |= rayClsFaceSkin
+			}
+			chalk := isChalkFaceLAB(lab)
+			if chalk {
+				c |= rayClsChalk
+			}
+			chroma := math.Hypot(lab[1], lab[2])
+			if (face && chroma >= 8) || (chalk && lab[1] >= 3 && lab[2] >= 0) {
+				c |= rayClsWalk
+			}
+			if lab[1] < 1 && chroma < 12 {
+				c |= rayClsGreyish
+			}
+			cls[i] = c
+		}
+	})
+	return cls
+}
+
 func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 	b := g.rect
 	w, h := b.Dx(), b.Dy()
@@ -296,11 +352,12 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 		return rayMask{}
 	}
 	m := rayMask{minX: b.Min.X, minY: b.Min.Y, w: w, h: h, wt: make([]float32, w*h)}
+	cls := rayPixelClasses(g)
 	seed := make([]bool, w*h)
 	nSeed := 0
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			if !isRayFleshSeedLAB(g.at(x, y)) {
+			if cls[(y-b.Min.Y)*w+(x-b.Min.X)]&rayClsFleshSeed == 0 {
 				continue
 			}
 			if field.gw > 0 && field.at(x, y) != rayRoleFace {
@@ -323,8 +380,7 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 		if !hasSky {
 			for y := b.Min.Y; y < b.Max.Y; y++ {
 				for x := b.Min.X; x < b.Max.X; x++ {
-					lab := g.at(x, y)
-					if !isSkinRayLAB(lab) && !isFaceSkinLAB(lab) {
+					if cls[(y-b.Min.Y)*w+(x-b.Min.X)]&rayClsSkinOrFace == 0 {
 						continue
 					}
 					seed[(y-b.Min.Y)*w+(x-b.Min.X)] = true
@@ -444,14 +500,8 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 				if inside[ni] {
 					continue
 				}
-				lab := g.at(b.Min.X+nx, b.Min.Y+ny)
-				if isFoliageLAB(lab) || isRayPaleHighlightLAB(lab) {
-					continue
-				}
-				c := math.Hypot(lab[1], lab[2])
-				walk := (isFaceSkinLAB(lab) && c >= 8) ||
-					(isChalkFaceLAB(lab) && lab[1] >= 3 && lab[2] >= 0)
-				if !walk {
+				// Not foliage or pale haze, and chromatic face skin or chalk cheek.
+				if k := cls[ni]; k&(rayClsFoliage|rayClsPaleHi) != 0 || k&rayClsWalk == 0 {
 					continue
 				}
 				inside[ni] = true
@@ -536,15 +586,15 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 			}
 			feather := 16
 			for yy := y0; yy < colTop[xx]; yy++ {
-				lab := g.at(b.Min.X+xx, b.Min.Y+yy)
-				if lab[0] < 50 || isFoliageLAB(lab) {
+				k := cls[yy*w+xx]
+				if g.lab[yy*w+xx][0] < 50 || k&rayClsFoliage != 0 {
 					continue
 				}
-				if !isRayPaleHighlightLAB(lab) && !isChalkFaceLAB(lab) && !isFaceSkinLAB(lab) {
+				if k&(rayClsPaleHi|rayClsChalk|rayClsFaceSkin) == 0 {
 					continue
 				}
 				dist := colTop[xx] - yy
-				if isRayPaleHighlightLAB(lab) && field.at(b.Min.X+xx, b.Min.Y+yy) == rayRoleSky && dist > 70 {
+				if k&rayClsPaleHi != 0 && field.at(b.Min.X+xx, b.Min.Y+yy) == rayRoleSky && dist > 70 {
 					continue
 				}
 				cover := float32(1)
@@ -567,14 +617,11 @@ func buildRayFaceMaskLAB(g *labGrid, field rayField) rayMask {
 				y1 = h - 1
 			}
 			for yy := colBot[xx] + 1; yy <= y1; yy++ {
-				lab := g.at(b.Min.X+xx, b.Min.Y+yy)
-				if isFoliageLAB(lab) || isRayPaleHighlightLAB(lab) {
+				k := cls[yy*w+xx]
+				if k&(rayClsFoliage|rayClsPaleHi|rayClsGreyish) != 0 {
 					continue
 				}
-				if lab[1] < 1 && math.Hypot(lab[1], lab[2]) < 12 {
-					continue
-				}
-				if !isFaceSkinLAB(lab) && !isChalkFaceLAB(lab) {
+				if k&(rayClsFaceSkin|rayClsChalk) == 0 {
 					continue
 				}
 				i := yy*w + xx
