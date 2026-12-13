@@ -245,3 +245,32 @@ func TestInkJoyBinPlayBytes(t *testing.T) {
 		}
 	}
 }
+
+// The table-driven CRC matches CRC-16/CCITT-FALSE's standard check value and
+// the bit-by-bit definition on arbitrary data.
+func TestCRC16CCITT(t *testing.T) {
+	if got := crc16CCITT([]byte("123456789")); got != 0x29B1 {
+		t.Fatalf("check value %#04x, want 0x29b1", got)
+	}
+	bitwise := func(data []byte) uint16 {
+		crc := uint16(0xFFFF)
+		for _, b := range data {
+			crc ^= uint16(b) << 8
+			for range 8 {
+				if crc&0x8000 != 0 {
+					crc = crc<<1 ^ 0x1021
+				} else {
+					crc <<= 1
+				}
+			}
+		}
+		return crc
+	}
+	data := make([]byte, 4096)
+	for i := range data {
+		data[i] = byte(i*131 + i>>3)
+	}
+	if a, b := crc16CCITT(data), bitwise(data); a != b {
+		t.Fatalf("table %#04x, bitwise %#04x", a, b)
+	}
+}

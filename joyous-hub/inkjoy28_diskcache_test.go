@@ -31,6 +31,7 @@ func TestInkJoy28RenderDiskCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inkjoy28DiskWrites.Wait()
 	files := inkjoy28DiskEntries(t, store, id)
 	if len(files) != 1 {
 		t.Fatalf("disk entries %v, want 1", files)
@@ -72,6 +73,7 @@ func TestInkJoy28RenderDiskCache(t *testing.T) {
 	if _, err := store.inkjoy28BaseIndices(id, true, override); err != nil {
 		t.Fatal(err)
 	}
+	inkjoy28DiskWrites.Wait()
 	if n := len(inkjoy28DiskEntries(t, store, id)); n < 3 {
 		t.Fatalf("%d disk entries after portrait/landscape/override renders, want ≥3", n)
 	}
