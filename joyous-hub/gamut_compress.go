@@ -64,7 +64,7 @@ func applyGamutCompression(img image.Image, pal [][3]float64, people bool) image
 			skinHue[h] = gamutSkinStrength * skinHueWeight(h)
 		}
 	}
-	return labMap(img, func(_, _ int, lab *[3]float64) bool {
+	img = labMap(img, func(_, _ int, lab *[3]float64) bool {
 		c, h, da, db := g.polar(*lab)
 		if c < 0.5 {
 			return false
@@ -87,6 +87,46 @@ func applyGamutCompression(img image.Image, pal [][3]float64, people bool) image
 		na, nb := lab[1]-da, lab[2]-db
 		lab[1] = na + da*s
 		lab[2] = nb + db*s
+		return true
+	})
+	return darkenOutOfReachReds(img, g)
+}
+
+// Reds the panel can't reach at their lightness are darkened towards the
+// lightness where it reaches furthest at that hue (its red ink's), by at most
+// redDarkenMax L*. The only strong red ink on these panels is dark (L*~25),
+// so a lighter red has to be mixed with white and comes out pale and pink:
+// Mum's lipstick in Mum & Dad HQ rendered at L* 35.6 on the 28.5", paler
+// than her foundation, while her darker cardigan (and a shadowed red sofa
+// on the lounge) rendered as nearly solid red ink. Darkened, her lips match
+// the cardigan (hue 23° each, L* 27.5 vs 25.0). Over 23 photos colour error
+// improves slightly (lounge 6.51 -> 6.44, 28.5" 6.25 -> 6.16) for a lightness
+// change of 0.1 L* on average. Skin (hue ~38° here) is left alone.
+const (
+	redDarkenHueLo = -30.0 // source hue band (degrees from neutral)
+	redDarkenHueHi = 20.0  // lips ~5°, red cardigan ~10°, cheeks ~38° (going into the dither)
+	redDarkenMax   = 8.0   // L*
+	redDarkenMinC  = 8.0
+)
+
+func darkenOutOfReachReds(img image.Image, g *gamutLUT) image.Image {
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
+		if hue := math.Atan2(lab[2], lab[1]) * 180 / math.Pi; hue < redDarkenHueLo || hue > redDarkenHueHi ||
+			math.Hypot(lab[1], lab[2]) < redDarkenMinC {
+			return false
+		}
+		c, h, _, _ := g.polar(*lab)
+		if c <= g.at(lab[0], h) || g.cusp[h] >= lab[0] {
+			return false
+		}
+		L := lab[0]
+		for L > g.cusp[h] && L > lab[0]-redDarkenMax && g.at(L, h) < c {
+			L -= 0.5
+		}
+		if L >= lab[0] {
+			return false
+		}
+		lab[0] = L
 		return true
 	})
 }
