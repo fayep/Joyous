@@ -22,6 +22,7 @@ type ColorPipeline struct {
 	ChromaCompensation     bool
 	AutoWhiteBalance       bool
 	chromaGains            *chromaGains // set by StuckiTwoPalette for the display palette
+	TempNeutral            float64      // TEMP A/B: panel-neutral strength (0 = default 1)
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool
