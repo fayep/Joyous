@@ -97,7 +97,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	9: one float LAB buffer through the pipeline (no 8-bit rounding between stages)
 //	10: LAB -> sRGB rounds to nearest instead of truncating (floatTo8)
 //	11: 28.5" luminance transition from blurred L*, 16 levels (smaller files)
-const renderVersion = 11
+//	12: parallel Catmull-Rom resize (within 1 level of x/image/draw's)
+const renderVersion = 12
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.

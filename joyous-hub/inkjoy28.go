@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"image"
@@ -164,9 +163,15 @@ func (s *ImageStore) inkjoy28Render(id string, portrait bool, colorOverride []Pa
 		return ij28Render{}, err
 	}
 	inkjoy28IdxCache.put(key, r)
-	if err := writeInkJoy28Render(diskPath, r); err != nil {
-		log.Printf("inkjoy28: disk cache write %s: %v", diskPath, err)
-	}
+	// The disk copy only saves a re-dither after a restart; don't make the
+	// send wait for it (it was ~1.7 s on m1ni with HC LZ4).
+	inkjoy28DiskWrites.Add(1)
+	go func() {
+		defer inkjoy28DiskWrites.Done()
+		if err := writeInkJoy28Render(diskPath, r); err != nil {
+			log.Printf("inkjoy28: disk cache write %s: %v", diskPath, err)
+		}
+	}()
 	return r, nil
 }
 
@@ -212,19 +217,18 @@ func writeInkJoy28Render(path string, r ij28Render) error {
 			plane = append(plane, v&7|r.lum[y][x]<<3)
 		}
 	}
-	b, err := writeInkJoy28IJI3(plane)
+	b, err := writeIJI3Fast(ij28W, ij28H, iji3FlagLZ4|iji3Flag8bpp, plane)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFileAtomic(path, b, 0o644)
 }
+
+// inkjoy28DiskWrites tracks background render-cache writes (tests wait on it).
+var inkjoy28DiskWrites sync.WaitGroup
 
 func readInkJoy28Render(path string) (ij28Render, error) {
 	b, err := os.ReadFile(path)
@@ -367,23 +371,23 @@ func packInkJoy28PlaneSteps(indices, steps [][]byte) ([]byte, error) {
 		return nil, fmt.Errorf("inkjoy28: transition grid %dx%d, want %dx%d",
 			len(steps[0]), len(steps), ij28W, ij28H)
 	}
-	step := func(y, x int) byte {
-		if steps == nil {
-			return 0
-		}
-		return steps[y][x] << 3
-	}
 	plane := make([]byte, ij28W*ij28H)
-	for i := 0; i < ij28H/2; i++ {
-		upper, lower := indices[2*i], indices[2*i+1]
-		row := plane[i*ij28W*2:]
-		for c := 0; c < ij28W; c++ {
-			x := ij28W - 1 - c
-			hi := hiBytes8[upper[x]] | step(2*i, x)
-			lo := hiBytes8[lower[x]] | step(2*i+1, x)
-			binary.BigEndian.PutUint16(row[2*c:], uint16(hi)<<8|uint16(lo))
+	zero := make([]byte, ij28W)
+	parallelRows(ij28H/2, func(i0, i1 int) {
+		for i := i0; i < i1; i++ {
+			upper, lower := indices[2*i], indices[2*i+1]
+			su, sl := zero, zero
+			if steps != nil {
+				su, sl = steps[2*i], steps[2*i+1]
+			}
+			row := plane[i*ij28W*2 : (i+1)*ij28W*2]
+			for c := 0; c < ij28W; c++ {
+				x := ij28W - 1 - c
+				row[2*c] = hiBytes8[upper[x]] | su[x]<<3
+				row[2*c+1] = hiBytes8[lower[x]] | sl[x]<<3
+			}
 		}
-	}
+	})
 	return plane, nil
 }
 
@@ -434,18 +438,27 @@ func writeInkJoy28IJI3(raw []byte) ([]byte, error) {
 }
 
 // crc16CCITT is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, no reflection,
-// no xorout; check value 0x29B1). Matches the frame's IJI3 CRC.
+// no xorout; check value 0x29B1). Matches the frame's IJI3 CRC. Byte-at-a-time
+// with a table (crc16Table) rather than bit by bit.
 func crc16CCITT(data []byte) uint16 {
 	crc := uint16(0xFFFF)
 	for _, b := range data {
-		crc ^= uint16(b) << 8
-		for i := 0; i < 8; i++ {
+		crc = crc<<8 ^ crc16Table[byte(crc>>8)^b]
+	}
+	return crc
+}
+
+var crc16Table = func() (t [256]uint16) {
+	for i := range t {
+		crc := uint16(i) << 8
+		for range 8 {
 			if crc&0x8000 != 0 {
-				crc = (crc << 1) ^ 0x1021
+				crc = crc<<1 ^ 0x1021
 			} else {
 				crc <<= 1
 			}
 		}
+		t[i] = crc
 	}
-	return crc
-}
+	return
+}()

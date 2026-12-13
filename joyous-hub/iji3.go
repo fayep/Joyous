@@ -36,10 +36,28 @@ func isIJI3(b []byte) bool { return len(b) >= 4 && string(b[:4]) == "IJI3" }
 
 // writeIJI3 wraps raw in the IJI3 container, LZ4-block compressed, with the
 // CRC over the uncompressed bytes. flags must include iji3FlagLZ4.
+//
+// It uses LZ4 HC level 1: on a 28.5" plane, level 9 was 0.7% smaller (about
+// 30 ms of the frame's download) for 3x the encode time (745 vs 234 ms on
+// m1ni), while plain fast LZ4 was 20% larger (~0.8 s more download).
 func writeIJI3(w, h int, flags uint16, raw []byte) ([]byte, error) {
+	return writeIJI3Comp(w, h, flags, raw, func(src, dst []byte) (int, error) {
+		return lz4.CompressBlockHC(src, dst, lz4.Level1, nil, nil)
+	})
+}
+
+// writeIJI3Fast is writeIJI3 with fast (non-HC) LZ4: for our own caches,
+// where encode time matters and nothing is downloaded.
+func writeIJI3Fast(w, h int, flags uint16, raw []byte) ([]byte, error) {
+	return writeIJI3Comp(w, h, flags, raw, func(src, dst []byte) (int, error) {
+		return lz4.CompressBlock(src, dst, nil)
+	})
+}
+
+func writeIJI3Comp(w, h int, flags uint16, raw []byte, compress func(src, dst []byte) (int, error)) ([]byte, error) {
 	crc := crc16CCITT(raw)
 	comp := make([]byte, lz4.CompressBlockBound(len(raw)))
-	n, err := lz4.CompressBlockHC(raw, comp, lz4.Level9, nil, nil)
+	n, err := compress(raw, comp)
 	if err != nil {
 		return nil, fmt.Errorf("iji3: lz4 compress: %w", err)
 	}

@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/gen2brain/avif"
-	xdraw "golang.org/x/image/draw"
 
 	"joyous-hub/catalog"
 )
@@ -1089,9 +1088,7 @@ func resizeTo(img image.Image, w, h int) image.Image {
 	if b.Dx() == w && b.Dy() == h {
 		return img
 	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
-	return dst
+	return resizeCatmullRom(img, w, h)
 }
 
 // ── conversion ───────────────────────────────────────────────────────────────
