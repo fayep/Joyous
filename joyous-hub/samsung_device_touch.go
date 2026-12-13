@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"sync"
 	"time"
 
 	"joyous-hub/protocol"
@@ -27,8 +28,9 @@ func applySamsungDeviceTouch(hub *Hub, deviceID string, body protocol.DeviceTouc
 		if body.ClientIP != dev.IP {
 			// Only the frame answers MDC. Anything else fetching its cache
 			// (a browser or curl via the router/proxy) must not become the
-			// push target.
-			if !samsungIPLooksLikeFrame(body.ClientIP) {
+			// push target, and its pull isn't frame contact either, so
+			// LastSeen and the sleep timers are left alone too.
+			if !samsungClientIsFrame(body.ClientIP) {
 				logOutbound("device.touch ignore client_ip=%s device=%s (no MDC there; not the frame)", body.ClientIP, deviceID)
 				return
 			}
@@ -96,6 +98,33 @@ func rescheduleSamsungSleepAfterPull(hub *Hub, dev *Device, ip string) {
 		// sleepSamsungDisplay already recorded sleep / sticky state.
 	}(seq)
 }
+
+// samsungClientIsFrame is samsungIPLooksLikeFrame with "not the frame"
+// remembered for notFrameTTL: the probe takes up to 1.5s on the bridge's
+// command loop, and a browser pulling the frame's image through the proxy
+// would otherwise pay it on every pull.
+func samsungClientIsFrame(ip string) bool {
+	notFrameMu.Lock()
+	until, known := notFrameUntil[ip]
+	notFrameMu.Unlock()
+	if known && time.Now().Before(until) {
+		return false
+	}
+	if samsungIPLooksLikeFrame(ip) {
+		return true
+	}
+	notFrameMu.Lock()
+	notFrameUntil[ip] = time.Now().Add(notFrameTTL)
+	notFrameMu.Unlock()
+	return false
+}
+
+const notFrameTTL = 5 * time.Minute
+
+var (
+	notFrameMu    sync.Mutex
+	notFrameUntil = map[string]time.Time{}
+)
 
 // samsungIPLooksLikeFrame reports whether ip answers as a Samsung MDC endpoint.
 // It is a var so tests can stub the network probe.

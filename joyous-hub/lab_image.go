@@ -10,14 +10,14 @@ import (
 // every stage converting the whole image in and out (and rounding it to 8-bit
 // in between). It implements image.Image, so stages written against
 // image.Image accept it; the LAB primitives (labMap, labMapGrid, newLabGrid,
-// labRows, labRowsParallel, asRGBA, moreColorsThan) recognise it and work on
+// labRowsParallel, asRGBA, moreColorsThan) recognise it and work on
 // the floats directly. Anything else falls back to At, which converts a pixel
 // at a time: correct, just slow.
 type labImage struct {
 	rect  image.Rectangle
 	lab   [][3]float64 // row-major, rect.Dx() wide
 	alpha []uint8      // nil when fully opaque
-	photo bool         // source had more than 6 colours (see moreColorsThan)
+	photo bool         // source had more than 6 colours (see moreColorsThan); StuckiTwoPalette only converts photos, so it is true there
 }
 
 // toLabImage converts img once (rows in parallel).
@@ -27,19 +27,7 @@ func toLabImage(img image.Image) *labImage {
 	}
 	g := newLabGrid(img)
 	li := &labImage{rect: g.rect, lab: g.lab, photo: moreColorsThan(img, 6)}
-	b := g.rect
-	w := b.Dx()
-	if rgba, ok := img.(*image.RGBA); ok {
-		for y := 0; y < b.Dy() && li.alpha == nil; y++ {
-			row := rgba.Pix[rgba.PixOffset(b.Min.X, b.Min.Y+y):]
-			for x := range w {
-				if row[4*x+3] != 0xFF {
-					li.alpha = alphaPlane(img)
-					break
-				}
-			}
-		}
-	} else {
+	if o, ok := img.(interface{ Opaque() bool }); !ok || !o.Opaque() {
 		li.alpha = alphaPlane(img)
 	}
 	return li
@@ -123,8 +111,8 @@ func (li *labImage) mapped(fn func(x, y int, lab *[3]float64) bool) *labImage {
 	return out
 }
 
-// labMap applies fn to img's LAB: in place on a labImage (returning a new
-// one), else via labMapImage (8-bit in and out).
+// labMap applies fn to img's LAB: on a labImage's floats (into a new
+// labImage), else via labMapImage (8-bit in and out).
 func labMap(img image.Image, fn func(x, y int, lab *[3]float64) bool) image.Image {
 	if li, ok := img.(*labImage); ok {
 		return li.mapped(fn)

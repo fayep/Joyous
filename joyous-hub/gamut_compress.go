@@ -40,38 +40,23 @@ func smoothstep01(t float64) float64 {
 	return t * t * (3 - 2*t)
 }
 
-// gamutCusp returns, per hue bin, the L* at which the palette reaches its
-// most saturated colour.
-func gamutCusp(g *gamutLUT) [gamutHBins]float64 {
-	var cusp [gamutHBins]float64
-	for h := range gamutHBins {
-		best := -1.0
-		for l := range gamutLBins {
-			if g.c[l][h] > best {
-				best, cusp[h] = g.c[l][h], float64(l)
-			}
-		}
-	}
-	return cusp
-}
-
 func skinHueWeight(h int) float64 {
 	deg := float64(h)*2 + 1
 	return smoothstep01((deg-(gamutSkinHueLo-gamutSkinHueFade))/gamutSkinHueFade) *
 		smoothstep01(((gamutSkinHueHi+gamutSkinHueFade)-deg)/gamutSkinHueFade)
 }
 
-// applyHighlightRolloff compresses out-of-gamut chroma (see above) in img,
+// applyGamutCompression compresses out-of-gamut chroma (see above) in img,
 // already in panel L* range and on the panel grey axis. people enables the
-// skin-hue correction. Six-ink panels (Samsung, 10" and 13" InkJoy) and
-// eight-ink ones (28.5": adds orange and olive; reMarkable Paper Pro: adds
-// cyan and magenta).
-func applyHighlightRolloff(img image.Image, pal [][3]float64, people bool) image.Image {
+// skin-hue correction. It applies to six-ink palettes (Samsung, 10" and 13"
+// InkJoy) and eight-ink ones (28.5": adds orange and olive; reMarkable Paper
+// Pro: adds cyan and magenta); other palettes pass through unchanged.
+func applyGamutCompression(img image.Image, pal [][3]float64, people bool) image.Image {
 	if len(pal) != 6 && len(pal) != 8 {
 		return img
 	}
 	g := gamutLUTFor(pal)
-	cusp := gamutCusp(g)
+	cusp := &g.cusp
 	var hiHue, skinHue [gamutHBins]float64
 	for h := range gamutHBins {
 		hiHue[h] = smoothstep01((cusp[h] - (g.whiteL - gamutCuspOff)) / (gamutCuspOff - gamutCuspFull))

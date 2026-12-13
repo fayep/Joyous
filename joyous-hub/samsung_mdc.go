@@ -19,26 +19,26 @@ import (
 )
 
 const (
-	mdcPort                 = 1515
-	defaultMDCPin           = "250126"
-	mdcCmdBattery           = 0x1B
-	mdcSubCmdBattery        = 0x73
-	mdcSubCmdWifiMAC        = 0x81
-	mdcCmdSleepNow          = 0x11 // MDC_COMMAND_SLEEP (Samsung E-Paper app)
-	mdcCmdNetworkStandby    = 0xB5 // MDC_COMMAND_NETWORK_STANDBY
-	samsungWakeUDPPort      = 10194
+	mdcPort                  = 1515
+	defaultMDCPin            = "250126"
+	mdcCmdBattery            = 0x1B
+	mdcSubCmdBattery         = 0x73
+	mdcSubCmdWifiMAC         = 0x81
+	mdcCmdSleepNow           = 0x11 // MDC_COMMAND_SLEEP (Samsung E-Paper app)
+	mdcCmdNetworkStandby     = 0xB5 // MDC_COMMAND_NETWORK_STANDBY
+	samsungWakeUDPPort       = 10194
 	defaultSleepAfterPushSec = 15
-	mdcConnectTimeout       = 10 * time.Second
-	mdcCommandReadTimeout   = 10 * time.Second
-	mdcWakeTimeout          = 45 * time.Second
-	mdcWakeInitialDelay     = 3 * time.Second
-	mdcWakeProbeTimeout     = 3 * time.Second
-	mdcWakeProbeInterval    = 1 * time.Second
-	mdcWakeMagicResend      = 10 * time.Second
-	mdcManualWakePoll       = 5 * time.Second
-	mdcManualWakeTimeout    = 5 * time.Minute
-	mdcSleepConnectAttempts = 3
-	mdcSleepRetryDelay      = 2 * time.Second
+	mdcConnectTimeout        = 10 * time.Second
+	mdcCommandReadTimeout    = 10 * time.Second
+	mdcWakeTimeout           = 45 * time.Second
+	mdcWakeInitialDelay      = 3 * time.Second
+	mdcWakeProbeTimeout      = 3 * time.Second
+	mdcWakeProbeInterval     = 1 * time.Second
+	mdcWakeMagicResend       = 10 * time.Second
+	mdcManualWakePoll        = 5 * time.Second
+	mdcManualWakeTimeout     = 5 * time.Minute
+	mdcSleepConnectAttempts  = 3
+	mdcSleepRetryDelay       = 2 * time.Second
 )
 
 // errMDCForeignHost means the stored IP is reachable but is not a Samsung MDC
@@ -1134,6 +1134,17 @@ func noteMDCSleepSent(ip string) {
 	mdcLastSleepMu.Unlock()
 }
 
+// forgetMDCSleep clears the record of the sleep sent at at, once it has been
+// waited out (frame seen asleep, or the window passed), so later pushes don't
+// wait again for a sleep that has already happened. A newer sleep is kept.
+func forgetMDCSleep(ip string, at time.Time) {
+	mdcLastSleepMu.Lock()
+	if mdcLastSleep[ip].Equal(at) {
+		delete(mdcLastSleep, ip)
+	}
+	mdcLastSleepMu.Unlock()
+}
+
 func mdcSleepSentAt(ip string) time.Time {
 	mdcLastSleepMu.Lock()
 	defer mdcLastSleepMu.Unlock()
@@ -1155,12 +1166,14 @@ func waitOutRecentSleep(ctx context.Context, ip string) error {
 	}
 	deadline := at.Add(mdcSleepSettleWindow)
 	if !time.Now().Before(deadline) {
+		forgetMDCSleep(ip, at)
 		return nil
 	}
 	logOutbound("mdc push ip=%s: sleep sent %s ago, waiting for the frame to finish sleeping", ip, time.Since(at).Round(time.Second))
 	for time.Now().Before(deadline) {
 		if !mdcFrameAnswers(ip) {
 			logOutbound("mdc push ip=%s: frame asleep after %s, waking", ip, time.Since(at).Round(time.Second))
+			forgetMDCSleep(ip, at)
 			return nil
 		}
 		if err := sleepCtx(ctx, mdcSleepSettlePoll); err != nil {
@@ -1168,5 +1181,6 @@ func waitOutRecentSleep(ctx context.Context, ip string) error {
 		}
 	}
 	logOutbound("mdc push ip=%s: frame still up %s after sleep, pushing", ip, mdcSleepSettleWindow)
+	forgetMDCSleep(ip, at)
 	return nil
 }

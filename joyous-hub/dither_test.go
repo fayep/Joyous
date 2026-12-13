@@ -281,8 +281,8 @@ func TestClockWipeDimensions(t *testing.T) {
 	}
 }
 
-// TestUniqueColors6: image with exactly the 6 palette colors → UniqueColors() == 6.
-func TestUniqueColors6(t *testing.T) {
+// TestMoreColorsThan6Palette: exactly the 6 palette colours is not a photo.
+func TestMoreColorsThan6Palette(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 6, 1))
 	palColors := [][3]uint8{
 		{30, 30, 30}, {149, 162, 165}, {166, 165, 17}, {121, 23, 17}, {0, 76, 136}, {46, 91, 65},
@@ -290,21 +290,21 @@ func TestUniqueColors6(t *testing.T) {
 	for i, c := range palColors {
 		img.SetRGBA(i, 0, color.RGBA{c[0], c[1], c[2], 255})
 	}
-	if n := UniqueColors(img); n != 6 {
-		t.Errorf("UniqueColors: got %d want 6", n)
+	if moreColorsThan(img, 6) {
+		t.Error("6 colours reported as more than 6")
 	}
 }
 
-// TestUniqueColorsPhoto: a gradient image has many distinct colors.
-func TestUniqueColorsPhoto(t *testing.T) {
+// TestMoreColorsThanPhoto: a gradient image has many distinct colours.
+func TestMoreColorsThanPhoto(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
 	for y := range 100 {
 		for x := range 100 {
 			img.SetRGBA(x, y, color.RGBA{uint8(x * 2), uint8(y * 2), 128, 255})
 		}
 	}
-	if n := UniqueColors(img); n <= 6 {
-		t.Errorf("UniqueColors: got %d for gradient, want > 6", n)
+	if !moreColorsThan(img, 6) {
+		t.Error("gradient not reported as more than 6 colours")
 	}
 }
 
@@ -535,7 +535,7 @@ func TestNearestColorThresholdModCanDiffer(t *testing.T) {
 	flipped := 0
 	for y := 0; y < 32; y++ {
 		for x := 0; x < 32; x++ {
-			if nearestColorThresholdModPeach(rgb, rgb, stuckiPeachWeight(rgb), PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength) != base {
+			if nearestColorThresholdModPeach(rgb, rgb, peachW(rgb), PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength) != base {
 				flipped++
 			}
 		}
@@ -546,19 +546,19 @@ func TestNearestColorThresholdModCanDiffer(t *testing.T) {
 }
 
 func TestStuckiPeachWeightSteepDropOff(t *testing.T) {
-	peach := stuckiPeachWeight([3]float64{210, 160, 140})
+	peach := peachW([3]float64{210, 160, 140})
 	if peach < 0.7 {
 		t.Fatalf("face peach weight = %v, want high", peach)
 	}
-	near := stuckiPeachWeight([3]float64{180, 130, 110})
+	near := peachW([3]float64{180, 130, 110})
 	if near < 0.15 {
 		t.Fatalf("near-peach weight = %v, want some blend permission", near)
 	}
-	gray := stuckiPeachWeight([3]float64{150, 150, 150})
+	gray := peachW([3]float64{150, 150, 150})
 	if gray > 0.25 {
 		t.Fatalf("neutral gray peach weight = %v, want low", gray)
 	}
-	blue := stuckiPeachWeight([3]float64{120, 140, 190})
+	blue := peachW([3]float64{120, 140, 190})
 	if blue > 0.1 {
 		t.Fatalf("blue peach weight = %v, want near zero", blue)
 	}
@@ -668,11 +668,16 @@ func TestMoreColorsThan(t *testing.T) {
 		k := (i / 4) % 6
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(k*40), uint8(255-k*40), 7, 255
 	}
-	if moreColorsThan(img, 6) || UniqueColors(img) != 6 {
-		t.Fatalf("6-colour image: moreColorsThan=true or UniqueColors=%d", UniqueColors(img))
+	if moreColorsThan(img, 6) {
+		t.Fatal("6-colour image reported as more than 6")
 	}
 	img.Pix[len(img.Pix)-4] = 99 // a seventh colour in the very last pixel
 	if !moreColorsThan(img, 6) {
 		t.Fatal("seventh colour not found")
 	}
+}
+
+// peachW is stuckiPeachWeightLAB for an 8-bit-scale RGB triple.
+func peachW(rgb [3]float64) float64 {
+	return stuckiPeachWeightLAB(srgbToLAB(paletteRGB01(rgb)))
 }

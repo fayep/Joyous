@@ -67,10 +67,6 @@ const samsungW, samsungH = 2560, 1440
 // before error diffusion. Deterministic per pixel so output is stable for caching.
 const stuckiPreDitherNoise = 3.0
 
-// inkjoyPortraitPreDitherNoise is gentler than Samsung's gradient noise; wipes already
-// provide sub-tone smoothing on InkJoy, so heavy pre-dither fights the lo-byte pattern.
-const inkjoyPortraitPreDitherNoise = 2.0
-
 // stuckiEdgePreserve limits how much quantization error crosses strong luminance
 // edges (lightning vs cloud). Kept moderate — high values posterize soft face
 // gradients into peach/teal islands with sharp borders.
@@ -99,7 +95,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	7: no green-ink ban on skin
 //	8: gap-free gamut LUT; hue-preserving skin compression in people photos
 //	9: one float LAB buffer through the pipeline (no 8-bit rounding between stages)
-const renderVersion = 9
+//	10: LAB -> sRGB rounds to nearest instead of truncating (floatTo8)
+const renderVersion = 10
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -130,9 +127,12 @@ type stuckiOptions struct {
 	// rather than luminance only, so hue edges (yellow leaf on brown) stop
 	// leaking error across them too.
 	ColorEdges bool
-	// detailSrc is the image ColorDetail and ColorEdges measure on: the photo
-	// before tone/colour processing and pre-dither noise, so neither
-	// pipeline-made colour steps nor the noise count as detail or edges.
+	// detailSrc is the image ColorDetail measures detail on and ColorEdges
+	// measures colour differences on: the photo before tone/colour processing
+	// and pre-dither noise, so neither pipeline-made colour steps nor the
+	// noise count as detail or hue edges. (ColorEdges' luminance step still
+	// comes from the processed, noisy image, as before ColorEdges existed;
+	// the noise there is ±3, well under stuckiEdgeSoft.)
 	detailSrc image.Image
 }
 
@@ -740,7 +740,6 @@ func MakeClockWipe(w, h int) [][]byte {
 	return grid
 }
 
-// UniqueColors counts the number of distinct RGB colors in the image.
 // moreColorsThan reports whether img has more than n distinct RGB colours,
 // stopping as soon as it finds n+1: the pipeline only asks "is this a photo,
 // not a flat graphic?" (n = 6), and counting every colour of a 3.7MP image
@@ -769,19 +768,6 @@ func moreColorsThan(img image.Image, n int) bool {
 		}
 	}
 	return false
-}
-
-func UniqueColors(img image.Image) int {
-	seen := make(map[uint32]struct{})
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			r, g, bv, _ := img.At(x, y).RGBA()
-			key := (r>>8)<<16 | (g>>8)<<8 | (bv >> 8)
-			seen[uint32(key)] = struct{}{}
-		}
-	}
-	return len(seen)
 }
 
 // StuckiDither applies Stucki error diffusion to img using the given palette.
@@ -860,6 +846,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	out := make([][]byte, h)
 	for y := range h {
 		out[y] = make([]byte, w)
+		srcRow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
 		by := y + 2
 		rtl := opts.Serpentine && y&1 == 1
 		step := func(x int) {
@@ -874,7 +861,8 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				d := detail[y][x]
 				pick = [3]float64{rgb[0] + k*d[0], rgb[1] + k*d[1], rgb[2] + k*d[2]}
 			}
-			idx := nearestColorThresholdModPeach(pick, rgbaPixel(src, x, y), peachW[y][x], palette, x, y, opts.ThresholdMod)
+			srcPx := [3]float64{float64(srcRow[4*x]), float64(srcRow[4*x+1]), float64(srcRow[4*x+2])}
+			idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, x, y, opts.ThresholdMod)
 			out[y][x] = byte(idx)
 			stuckiSpreadError(buf, ec, by, x+2, x, y,
 				pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2], rtl)
@@ -924,8 +912,8 @@ func stuckiTapBit(dy, dx int) uint16 {
 // stuckiSmoothTaps precomputes, rows in parallel, which neighbour taps of
 // each pixel are smooth (colour and luminance differences both within
 // stuckiEdgeSoft: full error transfer), so the serial diffusion loop only
-// does the attenuation maths across real edges. Same decisions as
-// stuckiColorEdgeAttenuation's fast path.
+// does the attenuation maths across real edges. A smooth tap is exactly one
+// where stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(...)) would return 1.
 func stuckiSmoothTaps(img *image.RGBA, lum [][]float64) [][]uint16 {
 	h := len(lum)
 	if h == 0 {
@@ -969,82 +957,83 @@ func stuckiSmoothTaps(img *image.RGBA, lum [][]float64) [][]uint16 {
 	return out
 }
 
-// stuckiSpreadError distributes quantization error over the Stucki taps,
-// attenuated across edges when ec.preserve > 0.
-func stuckiSpreadError(buf [][]float64, ec *stuckiEdgeCtx, by, xc, cx, cy int, er, eg, eb float64, rtl bool) {
+// stuckiTap is one Stucki error tap: offset from the current pixel, weight,
+// and its bit in the smooth-tap mask.
+type stuckiTap struct {
+	dy, dx int
+	wt     float64
+	bit    uint16
+}
+
+func makeStuckiTaps(dir int) [12]stuckiTap {
 	const sA, sB, sC, sD = 8.0 / 42, 4.0 / 42, 2.0 / 42, 1.0 / 42
-	h, w := ec.h, ec.w
-	centerLum := 0.0
-	if ec.lum != nil {
-		centerLum = ec.lum[cy][cx]
+	// Kernel (dir = +1 is left to right; serpentine rows mirror dx):
+	//	. . * A B
+	//	C B A B C
+	//	D C B C D
+	// The order is fixed: it is the order error is added, so changing it
+	// would change floating-point sums and therefore renders.
+	taps := [12]stuckiTap{
+		{0, 1, sA, 0}, {0, 2, sB, 0},
+		{1, -2, sC, 0}, {1, -1, sB, 0}, {1, 0, sA, 0}, {1, 1, sB, 0}, {1, 2, sC, 0},
+		{2, -2, sD, 0}, {2, -1, sC, 0}, {2, 0, sB, 0}, {2, 1, sC, 0}, {2, 2, sD, 0},
 	}
-	var smooth uint16
-	if ec.smooth != nil {
-		smooth = ec.smooth[cy][cx]
-	}
-	addErr := func(ry, rx int, wt float64) {
-		if ry >= h+4 || rx < 0 || rx >= w+4 {
-			return
+	if dir < 0 {
+		// Right to left, in the order the RTL pass always added them.
+		taps = [12]stuckiTap{
+			{0, -1, sA, 0}, {0, -2, sB, 0},
+			{1, 2, sC, 0}, {1, 1, sB, 0}, {1, 0, sA, 0}, {1, -1, sB, 0}, {1, -2, sC, 0},
+			{2, 2, sD, 0}, {2, 1, sC, 0}, {2, 0, sB, 0}, {2, -1, sC, 0}, {2, -2, sD, 0},
 		}
-		if ec.lum != nil && ec.preserve > 0 {
-			nx, ny := rx-2, ry-2
-			if nx >= 0 && nx < w && ny >= 0 && ny < h {
-				if ec.img != nil {
-					if smooth&stuckiTapBit(ny-cy, nx-cx) == 0 {
-						wt *= stuckiColorEdgeAttenuation(rgbaPixel(ec.img, cx, cy), rgbaPixel(ec.img, nx, ny), centerLum, ec.lum[ny][nx], ec.preserve)
-					}
-				} else {
+	}
+	for i := range taps {
+		taps[i].bit = stuckiTapBit(taps[i].dy, taps[i].dx)
+	}
+	return taps
+}
+
+var stuckiTapsLTR, stuckiTapsRTL = makeStuckiTaps(1), makeStuckiTaps(-1)
+
+// stuckiSpreadError distributes quantization error over the Stucki taps,
+// attenuated across edges when ec.preserve > 0. buf has two pixels of padding
+// on every side, so every tap lands inside it; only edge attenuation needs the
+// neighbour to be inside the image.
+func stuckiSpreadError(buf [][]float64, ec *stuckiEdgeCtx, by, xc, cx, cy int, er, eg, eb float64, rtl bool) {
+	taps := &stuckiTapsLTR
+	if rtl {
+		taps = &stuckiTapsRTL
+	}
+	edges := ec.lum != nil && ec.preserve > 0
+	var centerLum float64
+	var smooth uint16
+	var center [3]float64
+	if edges {
+		centerLum = ec.lum[cy][cx]
+		if ec.img != nil {
+			smooth = ec.smooth[cy][cx]
+			center = rgbaPixel(ec.img, cx, cy)
+		}
+	}
+	for i := range taps {
+		t := &taps[i]
+		wt := t.wt
+		if edges {
+			nx, ny := cx+t.dx, cy+t.dy
+			if nx >= 0 && nx < ec.w && ny < ec.h {
+				if ec.img == nil {
 					wt *= stuckiEdgeAttenuation(centerLum, ec.lum[ny][nx], ec.preserve)
+				} else if smooth&t.bit == 0 {
+					// Not smooth (stuckiSmoothTaps): the full edge maths.
+					wt *= stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(center, rgbaPixel(ec.img, nx, ny), centerLum, ec.lum[ny][nx]), ec.preserve)
 				}
 			}
 		}
-		base := rx * 3
-		buf[ry][base] += er * wt
-		buf[ry][base+1] += eg * wt
-		buf[ry][base+2] += eb * wt
+		row := buf[by+t.dy]
+		base := (xc + t.dx) * 3
+		row[base] += er * wt
+		row[base+1] += eg * wt
+		row[base+2] += eb * wt
 	}
-	if rtl {
-		addErr(by, xc-1, sA)
-		addErr(by, xc-2, sB)
-		addErr(by+1, xc+2, sC)
-		addErr(by+1, xc+1, sB)
-		addErr(by+1, xc, sA)
-		addErr(by+1, xc-1, sB)
-		addErr(by+1, xc-2, sC)
-		addErr(by+2, xc+2, sD)
-		addErr(by+2, xc+1, sC)
-		addErr(by+2, xc, sB)
-		addErr(by+2, xc-1, sC)
-		addErr(by+2, xc-2, sD)
-		return
-	}
-	addErr(by, xc+1, sA)
-	addErr(by, xc+2, sB)
-	addErr(by+1, xc-2, sC)
-	addErr(by+1, xc-1, sB)
-	addErr(by+1, xc, sA)
-	addErr(by+1, xc+1, sB)
-	addErr(by+1, xc+2, sC)
-	addErr(by+2, xc-2, sD)
-	addErr(by+2, xc-1, sC)
-	addErr(by+2, xc, sB)
-	addErr(by+2, xc+1, sC)
-	addErr(by+2, xc+2, sD)
-}
-
-func buildLuminanceGrid(img image.Image, h, w int) [][]float64 {
-	src := asRGBA(img)
-	b := src.Bounds()
-	lum := make([][]float64, h)
-	for y := range h {
-		lum[y] = make([]float64, w)
-		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		for x := range w {
-			i := x * 4
-			lum[y][x] = pixelLuminanceRGB(row[i], row[i+1], row[i+2])
-		}
-	}
-	return lum
 }
 
 func pixelLuminance(c color.Color) float64 {
@@ -1084,18 +1073,6 @@ func stuckiColorEdgeDiff(a, b [3]float64, lumA, lumB float64) float64 {
 		return l
 	}
 	return d
-}
-
-// stuckiColorEdgeAttenuation is stuckiEdgeAttenuationDiff of
-// stuckiColorEdgeDiff, with the common smooth case (both differences within
-// stuckiEdgeSoft: full transfer) settled on squared distance, no sqrt.
-func stuckiColorEdgeAttenuation(a, b [3]float64, lumA, lumB, preserve float64) float64 {
-	dr, dg, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
-	d2 := (dr*dr + dg*dg + db*db) / 3
-	if l := lumA - lumB; d2 <= stuckiEdgeSoft*stuckiEdgeSoft && l <= stuckiEdgeSoft && l >= -stuckiEdgeSoft {
-		return 1
-	}
-	return stuckiEdgeAttenuationDiff(stuckiColorEdgeDiff(a, b, lumA, lumB), preserve)
 }
 
 func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
@@ -1179,7 +1156,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		src = applyHighlightRolloff(src, displayPalette, pipe.PeopleLikely)
+		src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
 	}
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
@@ -1194,33 +1171,39 @@ func applyPreDitherNoise(img image.Image, strength float64) *image.RGBA {
 	out := image.NewRGBA(b)
 
 	// Luminance once (Pix), then gradient weight is neighbor lookups in that grid.
+	// Both passes are per-pixel pure (the noise is a hash of x, y), so rows
+	// run in parallel.
 	lum := make([]float64, w*h)
-	for y := 0; y < h; y++ {
-		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		base := y * w
-		for x := 0; x < w; x++ {
-			i := x * 4
-			lum[base+x] = pixelLuminanceRGB(row[i], row[i+1], row[i+2])
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
+			base := y * w
+			for x := 0; x < w; x++ {
+				i := x * 4
+				lum[base+x] = pixelLuminanceRGB(row[i], row[i+1], row[i+2])
+			}
 		}
-	}
+	})
 
-	for y := 0; y < h; y++ {
-		srcRow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
-		dstRow := out.Pix[out.PixOffset(b.Min.X, b.Min.Y+y):]
-		py := b.Min.Y + y
-		for x := 0; x < w; x++ {
-			px := b.Min.X + x
-			i := x * 4
-			wt := preDitherGradientWeightLum(lum, w, h, x, y)
-			r := float64(srcRow[i]) + preDitherNoiseSample(px, py, 0)*strength*wt
-			g := float64(srcRow[i+1]) + preDitherNoiseSample(px, py, 1)*strength*wt
-			bl := float64(srcRow[i+2]) + preDitherNoiseSample(px, py, 2)*strength*wt
-			dstRow[i] = uint8(clamp255(r))
-			dstRow[i+1] = uint8(clamp255(g))
-			dstRow[i+2] = uint8(clamp255(bl))
-			dstRow[i+3] = srcRow[i+3]
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			srcRow := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
+			dstRow := out.Pix[out.PixOffset(b.Min.X, b.Min.Y+y):]
+			py := b.Min.Y + y
+			for x := 0; x < w; x++ {
+				px := b.Min.X + x
+				i := x * 4
+				wt := preDitherGradientWeightLum(lum, w, h, x, y)
+				r := float64(srcRow[i]) + preDitherNoiseSample(px, py, 0)*strength*wt
+				g := float64(srcRow[i+1]) + preDitherNoiseSample(px, py, 1)*strength*wt
+				bl := float64(srcRow[i+2]) + preDitherNoiseSample(px, py, 2)*strength*wt
+				dstRow[i] = uint8(clamp255(r))
+				dstRow[i+1] = uint8(clamp255(g))
+				dstRow[i+2] = uint8(clamp255(bl))
+				dstRow[i+3] = srcRow[i+3]
+			}
 		}
-	}
+	})
 	return out
 }
 
@@ -1785,18 +1768,13 @@ func stuckiMidtoneModWeight(lum float64) float64 {
 	default:
 		return 1
 	}
-	if t < 0 {
-		return 0
-	}
-	if t > 1 {
-		return 1
-	}
-	return t * t * (3 - 2*t)
+	return smoothstep01(t)
 }
 
-// Peach/skin locus center in LAB (approx RGB 210,160,140). Anti-run uses a
-// fairly wide neighborhood around that center so cheek/shadow/highlight peach
-// can join blends; weight still drops toward zero off the skin locus.
+// Peach/skin locus center in LAB (approx RGB 210,160,140). The skin threshold
+// jitter (stuckiPeachThresholdExtra) uses a fairly wide neighbourhood around
+// that center so cheek/shadow/highlight peach all mix finely; weight still
+// drops toward zero off the skin locus.
 const (
 	stuckiPeachL      = 68.0
 	stuckiPeachA      = 20.0
@@ -1804,12 +1782,6 @@ const (
 	stuckiPeachSigmaL = 24.0
 	stuckiPeachSigmaC = 20.0
 )
-
-// stuckiPeachWeight is ~1 on face peach and falls off as a wide Gaussian in LAB
-// so pixels away from the exact center still get blend permission.
-func stuckiPeachWeight(rgb [3]float64) float64 {
-	return stuckiPeachWeightLAB(srgbToLAB(paletteRGB01(rgb)))
-}
 
 func stuckiPeachWeightLAB(lab [3]float64) float64 {
 	dL := (lab[0] - stuckiPeachL) / stuckiPeachSigmaL
@@ -1833,6 +1805,9 @@ func clamp255(v float64) float64 {
 	return v
 }
 
+// floatTo8 maps [0,1] to 0..255, rounding to nearest. (It used to
+// truncate, darkening every LAB -> sRGB conversion by half a level on
+// average; with a conversion per pipeline stage that added up to ~3 levels.)
 func floatTo8(v float64) uint8 {
 	if v <= 0 {
 		return 0
@@ -1840,7 +1815,7 @@ func floatTo8(v float64) uint8 {
 	if v >= 1 {
 		return 255
 	}
-	return uint8(v * 255)
+	return uint8(v*255 + 0.5)
 }
 
 var xyzD65 = [3]float64{0.95047, 1.00000, 1.08883}
@@ -1971,15 +1946,6 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 	}
 	px := make([][3]float64, w*h)
 	tmp := make([][3]float64, w*h)
-	clampI := func(v, n int) int {
-		if v < 0 {
-			return 0
-		}
-		if v >= n {
-			return n - 1
-		}
-		return v
-	}
 	parallelRows(h, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):]
@@ -1993,7 +1959,7 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 			for x := range w {
 				var acc [3]float64
 				for i, kv := range k {
-					p := px[y*w+clampI(x+i-r, w)]
+					p := px[y*w+clampInt(x+i-r, 0, w-1)]
 					acc[0] += kv * p[0]
 					acc[1] += kv * p[1]
 					acc[2] += kv * p[2]
@@ -2009,7 +1975,7 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 			for x := range w {
 				var acc [3]float64
 				for i, kv := range k {
-					p := tmp[clampI(y+i-r, h)*w+x]
+					p := tmp[clampInt(y+i-r, 0, h-1)*w+x]
 					acc[0] += kv * p[0]
 					acc[1] += kv * p[1]
 					acc[2] += kv * p[2]

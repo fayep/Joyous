@@ -31,6 +31,9 @@ func TestApplySamsungDeviceTouchIgnoresHubClientIP(t *testing.T) {
 func stubSamsungFrameProbe(t *testing.T, frames ...string) {
 	t.Helper()
 	old := samsungIPLooksLikeFrame
+	notFrameMu.Lock()
+	notFrameUntil = map[string]time.Time{}
+	notFrameMu.Unlock()
 	samsungIPLooksLikeFrame = func(ip string) bool {
 		for _, f := range frames {
 			if ip == f {
@@ -97,5 +100,25 @@ func TestApplySamsungDeviceTouchPNGCancelsSleepSeq(t *testing.T) {
 	})
 	if currentSleepAfterPushSeq(d.IP) == seqBefore {
 		t.Fatal("png pull should bump sleep-after-push seq")
+	}
+}
+
+// A non-frame client is probed once, then remembered: later pulls from it
+// don't block the bridge on another MDC probe.
+func TestSamsungClientIsFrameCachesNegatives(t *testing.T) {
+	stubSamsungFrameProbe(t, "192.168.50.221")
+	probes := 0
+	inner := samsungIPLooksLikeFrame
+	samsungIPLooksLikeFrame = func(ip string) bool { probes++; return inner(ip) }
+	for range 3 {
+		if samsungClientIsFrame("192.168.51.1") {
+			t.Fatal("router reported as the frame")
+		}
+	}
+	if probes != 1 {
+		t.Fatalf("probed %d times, want 1", probes)
+	}
+	if !samsungClientIsFrame("192.168.50.221") {
+		t.Fatal("frame not recognised")
 	}
 }
