@@ -476,8 +476,8 @@ func TestStuckiOptionsProdKernels(t *testing.T) {
 		if opts.ThresholdMod == 0 || opts.EdgePreserve == 0 || opts.ColorDetail == 0 || !opts.ColorEdges {
 			t.Fatalf("%s should keep threshold mod, edge preserve and colour detail, got %+v", name, opts)
 		}
-		if !opts.Serpentine || !opts.PreDither || !opts.DynamicRange {
-			t.Fatalf("%s expected serpentine, pre-dither and dynamic range, got %+v", name, opts)
+		if opts.Serpentine || !opts.PreDither || !opts.DynamicRange {
+			t.Fatalf("%s expected raster (wavefront) scan, pre-dither and dynamic range, got %+v", name, opts)
 		}
 	}
 }
@@ -680,4 +680,36 @@ func TestMoreColorsThan(t *testing.T) {
 // peachW is stuckiPeachWeightLAB for an 8-bit-scale RGB triple.
 func peachW(rgb [3]float64) float64 {
 	return stuckiPeachWeightLAB(srgbToLAB(paletteRGB01(rgb)))
+}
+
+// The wavefront scan must give the same indices whatever the number of rows
+// in flight (1 is a plain serial raster scan).
+func TestStuckiWavefrontMatchesSerial(t *testing.T) {
+	const w, h = 157, 61
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			v := uint8((x*7 + y*3) % 256)
+			if (x/13+y/9)%3 == 0 { // hard edges for the attenuation path
+				v = 255 - v
+			}
+			img.Set(x, y, color.RGBA{v, uint8(x * 255 / w), uint8(y * 255 / h), 255})
+		}
+	}
+	pipe := ColorPipeline{LABDynamicRangeEnabled: true}
+	opts := stuckiOptionsPhoto(pipe)
+	defer func(n int) { stuckiWaveWorkers = n }(stuckiWaveWorkers)
+	render := func(workers int) [][]byte {
+		stuckiWaveWorkers = workers
+		return StuckiDither(img, PaletteInkJoyDisplay[:], opts)
+	}
+	want := render(1)
+	for _, n := range []int{2, 3, 8, 64} {
+		got := render(n)
+		for y := range want {
+			if !bytes.Equal(got[y], want[y]) {
+				t.Fatalf("%d workers: row %d differs from serial", n, y)
+			}
+		}
+	}
 }
