@@ -103,7 +103,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	12: parallel Catmull-Rom resize (within 1 level of x/image/draw's)
 //	13: photos scanned left to right on every row (no serpentine), in parallel
 //	14: per-panel per-hue chroma compensation; automatic white balance of cool
-//	    casts; the per-image chroma boost is now 1.15x on top
+//	    casts; the per-image chroma boost is now 1.15x on top; colour photos
+//	    no longer adapted to the panel's grey axis; black-and-white photos
+//	    detected and rendered in black and white ink
 const renderVersion = 14
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
@@ -1303,8 +1305,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	if pipe.PortraitEnhance && pipe.PortraitStrength > 0 && !flatRGB {
 		src = ApplySkinToneProcessing(src, pipe.PortraitStrength)
 	}
-	if fitDR && !flatRGB {
-		// DR-fitted highlights sit at panel white's L*; see adaptToPanelNeutral.
+	if mono {
+		// Black and white renders in the panel's own grey (silver/blue).
+		// Colour photos keep true neutral: shifted onto the lounge's bluish
+		// grey axis, gravel and white paint read blue and the two yellows of
+		// Mum & Dad @ Winery's house merged (checked on the lounge, 13 Dec 2026).
 		src = adaptToPanelNeutral(src, displayPalette)
 	}
 	if flatRGB {

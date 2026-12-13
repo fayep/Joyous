@@ -97,7 +97,6 @@ func measureChromaGains(pal [][3]float64) *chromaGains {
 	pipe.AutoWhiteBalance = false
 	out := RenderIndicesToRGB(StuckiTwoPalette(chart, pal, pipe, false, stuckiOptionsPhoto(pipe)), pal)
 	seen := blurredLab(out, 4) // viewing distance
-	g := gamutLUTFor(pal)
 
 	var kept, n [chromaGainHues]float64
 	for _, p := range patches {
@@ -105,10 +104,10 @@ func measureChromaGains(pal [][3]float64) *chromaGains {
 		if cs < 5 {
 			continue
 		}
-		// Rendered chroma from the panel's own grey axis (what reads as grey
-		// on it), source chroma from true neutral.
-		_, _, da, db := g.polar(seen[p.y*w+p.x])
-		kept[p.hue] += math.Hypot(da, db) / cs
+		// Both from true neutral: the eye doesn't adapt to the panel's grey
+		// (colour photos aren't shifted onto it).
+		o := seen[p.y*w+p.x]
+		kept[p.hue] += math.Hypot(o[1], o[2]) / cs
 		n[p.hue]++
 	}
 	gains := &chromaGains{}
