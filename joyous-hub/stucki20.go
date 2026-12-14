@@ -210,7 +210,7 @@ func applyInkAffinityToward(img image.Image, target func([3]float64) [3]float64,
 }
 
 func shouldApplyInkAffinityMix(pipe ColorPipeline, img image.Image, flatRGB bool) bool {
-	if flatRGB || !pipe.LABInkAffinityMixEnabled || pipe.LABInkAffinityMixStrength <= 0 {
+	if flatRGB || pipe.TempNoMix || !pipe.LABInkAffinityMixEnabled || pipe.LABInkAffinityMixStrength <= 0 {
 		return false
 	}
 	return moreColorsThan(img, 6)
