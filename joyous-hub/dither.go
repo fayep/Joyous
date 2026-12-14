@@ -145,7 +145,8 @@ type stuckiOptions struct {
 	// noise count as detail or hue edges. (ColorEdges' luminance step still
 	// comes from the processed, noisy image, as before ColorEdges existed;
 	// the noise there is ±3, well under stuckiEdgeSoft.)
-	detailSrc image.Image
+	detailSrc   image.Image
+	tempNoQuads bool // TEMP A/B
 }
 
 // stuckiOptionsSamsung is the production photo dither (see stuckiOptionsPhoto).
@@ -846,7 +847,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	var quads *inkQuads
 	if opts.PerceptualInk {
 		palLab = paletteLab(palette)
-		if len(palette) >= 4 && len(palette) <= 8 {
+		if len(palette) >= 4 && len(palette) <= 8 && !opts.tempNoQuads {
 			quads = inkQuadsFor(palette)
 		}
 	}
@@ -1337,6 +1338,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		// could itself land just outside the panel's reach).
 		if pipe.TempNoGamutMap {
 			src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
+			opts.tempNoQuads = true
 		} else {
 			src = applyGamutMap(src, displayPalette)
 		}
