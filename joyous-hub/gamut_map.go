@@ -300,9 +300,45 @@ func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 }
 
 // applyGamutMap maps every out-of-reach pixel onto the palette's hull.
-func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign bool) image.Image {
+// TEMP A/B: dither headroom. Mapped onto the inks' full reach, the most vivid
+// blues of a colour wheel landed exactly on the blue ink, (0, 84, 132): a
+// target that is an ink can only be drawn as 100% that ink, so the lounge
+// showed a solid blue patch with no white in it while every other hue was a
+// textured blend. "[headroom]" maps into a smaller reach, each colour ink
+// pulled 20% of the way to the panel's grey at its own lightness; "[tint]"
+// pulls it 20% of the way to the white ink instead.
+const gamutHeadroom = 0.2
+
+var headroomCache sync.Map // [9][3]float64 (palette + mode) -> [][3]float64
+
+func headroomPalette(pal [][3]float64, toWhite bool) [][3]float64 {
+	var key [9][3]float64
+	copy(key[:], pal)
+	if toWhite {
+		key[8][0] = 1
+	}
+	if v, ok := headroomCache.Load(key); ok {
+		return v.([][3]float64)
+	}
+	full := inkHullFor(pal)
+	out := append([][3]float64(nil), pal...)
+	for i := 2; i < len(pal); i++ {
+		g := pal[1]
+		if !toWhite {
+			g = labTo255(full.panelGrey(srgbToLAB(unitRGB(pal[i]))[0]))
+		}
+		out[i] = lerp3(pal[i], g, gamutHeadroom)
+	}
+	v, _ := headroomCache.LoadOrStore(key, out)
+	return v.([][3]float64)
+}
+
+func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign, tempHeadroom, tempTint bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
+	}
+	if tempHeadroom || tempTint {
+		pal = headroomPalette(pal, tempTint)
 	}
 	h := inkHullFor(pal)
 	h.tableOnce.Do(h.buildMapTable)

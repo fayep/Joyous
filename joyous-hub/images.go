@@ -109,6 +109,8 @@ func (s *ImageStore) colorPipelineForMeta(meta ImageMeta) ColorPipeline {
 		pipe.TempHueMap = strings.Contains(tok, "hue map")
 		pipe.TempAlign = strings.Contains(tok, "align")
 		pipe.TempBluePlus = strings.Contains(tok, "blue+")
+		pipe.TempHeadroom = strings.Contains(tok, "headroom")
+		pipe.TempTint = strings.Contains(tok, "tint")
 	}
 	return pipelineForPeople(pipe, meta.PeopleLikely)
 }
