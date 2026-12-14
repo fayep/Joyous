@@ -191,6 +191,9 @@ func inkjoy28RenderImage(img image.Image, flatRGB bool, pipe ColorPipeline, colo
 		// Dither against the 8-ink 28.5" palette (not pipe.InkJoyDisplay, the 10"'s
 		// 6-ink set); goldenrod/orange (6,7) widen the dither gamut.
 		pipe.PanelNeutral = inkjoy28PanelNeutral
+		if pipe.TempNeutral > 0 {
+			pipe.PanelNeutral = pipe.TempNeutral - 1
+		}
 		indices = StuckiTwoPalette(img, inkjoy28Palette(colorOverride), pipe, false, stuckiOptionsInkJoy(pipe))
 	}
 	if len(indices) != ij28H || len(indices[0]) != ij28W {
