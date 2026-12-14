@@ -27,6 +27,7 @@ type ColorPipeline struct {
 	TempNoQuads            bool         // TEMP A/B: "[-quads]"
 	TempNoMix              bool         // TEMP A/B: "[-mix]"
 	TempHueMap             bool         // TEMP A/B: "[hue map]"
+	TempAlign              bool         // TEMP A/B: "[align]"
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

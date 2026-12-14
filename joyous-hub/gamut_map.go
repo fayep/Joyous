@@ -300,7 +300,7 @@ func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 }
 
 // applyGamutMap maps every out-of-reach pixel onto the palette's hull.
-func applyGamutMap(img image.Image, pal [][3]float64, tempHue bool) image.Image {
+func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
 	}
@@ -310,6 +310,14 @@ func applyGamutMap(img image.Image, pal [][3]float64, tempHue bool) image.Image 
 	if tempHue {
 		h.hueOnce.Do(h.buildHueTable)
 		table = h.hueTable
+	}
+	if tempAlign {
+		// The warp moves in-reach colours too: every pixel goes through it.
+		table = h.alignTable()
+		return labMap(img, func(_, _ int, lab *[3]float64) bool {
+			*lab = mappedIn(table, *lab)
+			return true
+		})
 	}
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		if h.contains(labTo255(*lab), gamutMapTol) {

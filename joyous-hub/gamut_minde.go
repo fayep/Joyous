@@ -74,7 +74,9 @@ func (s *hullSurface) lab(t int, u, v float64) [3]float64 {
 // out-of-reach magenta turning red.
 const minDEwL, minDEwH = 9.0, 2.0
 
-func dist2(a, b [3]float64) float64 {
+func dist2(a, b [3]float64) float64 { return dist2w(a, b, minDEwL, minDEwH) }
+
+func dist2w(a, b [3]float64, minDEwL, minDEwH float64) float64 {
 	dL := a[0] - b[0]
 	ca, cb := math.Hypot(a[1], a[2]), math.Hypot(b[1], b[2])
 	dC := ca - cb
@@ -85,6 +87,12 @@ func dist2(a, b [3]float64) float64 {
 
 // nearest returns the reachable colour closest to lab.
 func (s *hullSurface) nearest(lab [3]float64) [3]float64 {
+	return s.nearestW(lab, minDEwL, minDEwH)
+}
+
+// nearestW is nearest with the given weights on ΔL² and ΔH².
+func (s *hullSurface) nearestW(lab [3]float64, wL, wH float64) [3]float64 {
+	dist2 := func(a, b [3]float64) float64 { return dist2w(a, b, wL, wH) }
 	const keep = 3
 	var best [keep]int
 	var bd [keep]float64
