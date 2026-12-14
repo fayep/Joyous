@@ -8,6 +8,7 @@ import "math"
 // grid, and the best few samples are refined by a local pattern search.
 
 type hullSurface struct {
+	dec  func([3]float64) [3]float64
 	pal  [][3]float64
 	tris [][3]int
 	pts  []surfPt
@@ -22,7 +23,7 @@ type surfPt struct {
 const surfSteps = 16
 
 func (h *inkHull) buildSurface(pal [][3]float64) *hullSurface {
-	s := &hullSurface{pal: pal}
+	s := &hullSurface{pal: pal, dec: h.dec}
 	n := len(pal)
 	for i := range n {
 		for j := i + 1; j < n; j++ {
@@ -64,7 +65,7 @@ func (s *hullSurface) rgb(t int, u, v float64) [3]float64 {
 }
 
 func (s *hullSurface) lab(t int, u, v float64) [3]float64 {
-	return srgbToLAB(unitRGB(s.rgb(t, u, v)))
+	return s.dec(s.rgb(t, u, v))
 }
 
 // Weights on ΔL² and ΔH² against ΔC². Plain ΔE (1, 1) took chroma at the

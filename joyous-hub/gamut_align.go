@@ -45,9 +45,9 @@ type hueWarp struct{ src, dst [7]float64 } // unwrapped, increasing; [6] = [0]+3
 // newHueWarp maps sRGB R, Y, G, C, B, M onto the palette's red, yellow,
 // green, green+blue mix, blue, and red minus alignMagentaOffset (palette
 // order: black, white, yellow, red, blue, green, ...).
-func newHueWarp(pal [][3]float64) *hueWarp {
-	ink := func(i int) float64 { return labHue(srgbToLAB(unitRGB(pal[i]))) }
-	mix := func(i, j int) float64 { return labHue(srgbToLAB(unitRGB(lerp3(pal[i], pal[j], 0.5)))) }
+func newHueWarp(pal [][3]float64, dec func([3]float64) [3]float64) *hueWarp {
+	ink := func(i int) float64 { return labHue(dec(pal[i])) }
+	mix := func(i, j int) float64 { return labHue(dec(lerp3(pal[i], pal[j], 0.5))) }
 	dst := [6]float64{ink(3), ink(2), ink(5), mix(5, 4), ink(4), ink(3) - alignMagentaOffset}
 	w := &hueWarp{}
 	for i := range 6 {
@@ -109,7 +109,7 @@ func (h *inkHull) alignTable() [][3]float32 {
 	at := v.(*alignTables)
 	at.once.Do(func() {
 		h.tableOnce.Do(h.buildMapTable) // builds h.surf
-		warp := newHueWarp(h.pal)
+		warp := newHueWarp(h.pal, h.dec)
 		at.table = make([][3]float32, gmNL*gmNAB*gmNAB)
 		parallelRows(gmNL, func(l0, l1 int) {
 			for li := l0; li < l1; li++ {

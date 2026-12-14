@@ -147,6 +147,7 @@ type stuckiOptions struct {
 	// the noise there is ±3, well under stuckiEdgeSoft.)
 	detailSrc   image.Image
 	tempNoQuads bool // TEMP A/B
+	linearLight bool // TEMP A/B "[linear]": error diffusion in linear light
 }
 
 // stuckiOptionsSamsung is the production photo dither (see stuckiOptionsPhoto).
@@ -821,9 +822,16 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				g := float64(row[i+1])
 				bv := float64(row[i+2])
 				base := (x + 2) * 3
-				buf[y+2][base] = r
-				buf[y+2][base+1] = g
-				buf[y+2][base+2] = bv
+				if opts.linearLight {
+					// Error carried in linear light, as dots mix optically.
+					buf[y+2][base] = lin255(r)
+					buf[y+2][base+1] = lin255(g)
+					buf[y+2][base+2] = lin255(bv)
+				} else {
+					buf[y+2][base] = r
+					buf[y+2][base+1] = g
+					buf[y+2][base+2] = bv
+				}
 				if lum != nil {
 					lum[y][x] = 0.2126*r + 0.7152*g + 0.0722*bv
 				}
@@ -848,7 +856,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	if opts.PerceptualInk {
 		palLab = paletteLab(palette)
 		if len(palette) >= 4 && len(palette) <= 8 && !opts.tempNoQuads {
-			quads = inkQuadsFor(palette)
+			quads = inkQuadsForSpace(palette, opts.linearLight)
 		}
 	}
 
@@ -878,16 +886,23 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	}
 	// step dithers pixel (x, y) and spreads its error with the given taps
 	// and per-pixel tap weights (nil: the plain kernel).
+	errPal := palette
+	if opts.linearLight {
+		errPal = linearPalette(palette)
+	}
 	step := func(x, y int, taps *[stuckiTapCount]stuckiTap, wrow []float64) {
 		by, bx := y+2, (x+2)*3
 		pr := clamp255(buf[by][bx])
 		pg := clamp255(buf[by][bx+1])
 		pb := clamp255(buf[by][bx+2])
 		pick := [3]float64{pr, pg, pb}
+		if opts.linearLight {
+			pick = [3]float64{enc255(pr), enc255(pg), enc255(pb)}
+		}
 		if detail != nil {
 			k := opts.ColorDetail
 			d := detail[y][x]
-			pick = [3]float64{pr + k*d[0], pg + k*d[1], pb + k*d[2]}
+			pick = [3]float64{pick[0] + k*d[0], pick[1] + k*d[1], pick[2] + k*d[2]}
 		}
 		sp := src.Pix[src.PixOffset(b.Min.X+x, b.Min.Y+y):]
 		srcPx := [3]float64{float64(sp[0]), float64(sp[1]), float64(sp[2])}
@@ -898,7 +913,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 			wts = (*[stuckiTapCount]float64)(wrow[x*stuckiTapCount:])
 		}
 		stuckiSpreadError(buf, taps, wts, by, x+2,
-			pr-palette[idx][0], pg-palette[idx][1], pb-palette[idx][2])
+			pr-errPal[idx][0], pg-errPal[idx][1], pb-errPal[idx][2])
 	}
 	if opts.Serpentine {
 		stuckiScanSerpentine(h, w, ec, step)
@@ -1337,10 +1352,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		// The exact map replaces the approximate gamut compression (which
 		// could itself land just outside the panel's reach).
 		opts.tempNoQuads = pipe.TempNoQuads
+		opts.linearLight = pipe.TempLinear
 		if pipe.TempNoGamutMap {
 			src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
 		} else {
-			src = applyGamutMap(src, displayPalette, pipe.TempHueMap, pipe.TempAlign, pipe.TempHeadroom, pipe.TempTint)
+			src = applyGamutMap(src, displayPalette, pipe.TempHueMap, pipe.TempAlign, pipe.TempHeadroom, pipe.TempTint, pipe.TempLinear)
 		}
 	}
 	if opts.PreDither && !flatRGB {

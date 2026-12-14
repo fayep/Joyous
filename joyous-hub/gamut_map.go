@@ -40,32 +40,84 @@ type inkHull struct {
 	hueTable     [][3]float32 // TEMP A/B
 	surf         *hullSurface
 	pal          [][3]float64
+	linear       bool // TEMP A/B "[linear]": coordinates are linear light x255
+}
+
+// enc converts LAB to the hull's coordinates; dec converts back.
+func (h *inkHull) enc(lab [3]float64) [3]float64 {
+	if h.linear {
+		c := labToLinearRGB(lab)
+		return [3]float64{c[0] * 255, c[1] * 255, c[2] * 255}
+	}
+	return labTo255(lab)
+}
+
+func (h *inkHull) dec(rgb [3]float64) [3]float64 {
+	if h.linear {
+		return linearRGBToLab([3]float64{rgb[0] / 255, rgb[1] / 255, rgb[2] / 255})
+	}
+	return srgbToLAB(unitRGB(rgb))
+}
+
+func lin255(v float64) float64 {
+	v = math.Max(0, math.Min(255, v)) / 255
+	if v <= 0.04045 {
+		return v / 12.92 * 255
+	}
+	return math.Pow((v+0.055)/1.055, 2.4) * 255
+}
+
+func enc255(v float64) float64 {
+	v = math.Max(0, math.Min(255, v)) / 255
+	if v <= 0.0031308 {
+		return 12.92 * v * 255
+	}
+	return (1.055*math.Pow(v, 1/2.4) - 0.055) * 255
+}
+
+func linearPalette(pal [][3]float64) [][3]float64 {
+	out := make([][3]float64, len(pal))
+	for i, c := range pal {
+		out[i] = [3]float64{lin255(c[0]), lin255(c[1]), lin255(c[2])}
+	}
+	return out
 }
 
 var inkHullCache sync.Map // [8][3]float64 -> *inkHull
 
-func inkHullFor(pal [][3]float64) *inkHull {
-	var key [8][3]float64
+func inkHullFor(pal [][3]float64) *inkHull { return inkHullForSpace(pal, false) }
+
+// inkHullForSpace: with linear, pal is the encoded palette and the hull is
+// built on its linear-light values.
+func inkHullForSpace(pal [][3]float64, linear bool) *inkHull {
+	var key [9][3]float64
 	copy(key[:], pal)
+	if linear {
+		key[8][0] = 1
+	}
 	if v, ok := inkHullCache.Load(key); ok {
 		return v.(*inkHull)
 	}
-	v, _ := inkHullCache.LoadOrStore(key, buildInkHull(pal))
+	v, _ := inkHullCache.LoadOrStore(key, buildInkHull(pal, linear))
 	return v.(*inkHull)
 }
 
 // buildInkHull finds the hull's faces by brute force (a palette has at most
 // eight inks): a triple of inks is a face when every other ink lies on one
 // side of its plane.
-func buildInkHull(pal [][3]float64) *inkHull {
+func buildInkHull(pal [][3]float64, linear bool) *inkHull {
+	lut := gamutLUTFor(pal)
+	if linear {
+		pal = linearPalette(pal)
+	}
 	h := &inkHull{
-		lut:    gamutLUTFor(pal),
+		linear: linear,
+		lut:    lut,
 		pal:    pal,
 		black:  pal[0],
 		white:  pal[1],
-		blackL: srgbToLAB(unitRGB(pal[0]))[0],
-		whiteL: srgbToLAB(unitRGB(pal[1]))[0],
 	}
+	h.blackL, h.whiteL = h.dec(pal[0])[0], h.dec(pal[1])[0]
 	const eps = 1e-6
 	n := len(pal)
 	for i := range n {
@@ -152,13 +204,13 @@ func (h *inkHull) panelGrey(L float64) [3]float64 {
 	lo, hi := 0.0, 1.0
 	for range 24 {
 		mid := (lo + hi) / 2
-		if srgbToLAB(unitRGB(lerp3(h.black, h.white, mid)))[0] < L {
+		if h.dec(lerp3(h.black, h.white, mid))[0] < L {
 			lo = mid
 		} else {
 			hi = mid
 		}
 	}
-	return srgbToLAB(unitRGB(lerp3(h.black, h.white, (lo+hi)/2)))
+	return h.dec(lerp3(h.black, h.white, (lo+hi)/2))
 }
 
 // neutralAnchor is the reachable colour nearest true neutral at lightness L:
@@ -173,14 +225,14 @@ func (h *inkHull) panelGrey(L float64) [3]float64 {
 // towards it carried pink balls to hue 294° and Mum's lipstick to 332°.
 func (h *inkHull) neutralAnchor(L float64) [3]float64 {
 	n := [3]float64{L, 0, 0}
-	if h.contains(labTo255(n), gamutMapTol) {
+	if h.contains(h.enc(n), gamutMapTol) {
 		return n
 	}
 	g := h.panelGrey(L)
 	lo, hi := 0.0, 1.0 // fraction of the way from n to g
 	for range gamutMapSteps {
 		mid := (lo + hi) / 2
-		if h.contains(labTo255(lerp3(n, g, mid)), gamutMapTol) {
+		if h.contains(h.enc(lerp3(n, g, mid)), gamutMapTol) {
 			hi = mid
 		} else {
 			lo = mid
@@ -193,7 +245,7 @@ func (h *inkHull) neutralAnchor(L float64) [3]float64 {
 // reachable colour nearest neutral (neutralAnchor), if it is outside; ok is
 // false if it was already inside.
 func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
-	if h.contains(labTo255(lab), gamutMapTol) {
+	if h.contains(h.enc(lab), gamutMapTol) {
 		return lab, false
 	}
 	// Towards the panel's grey at the hue's cusp, the lightness where the
@@ -211,7 +263,7 @@ func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
 	for range gamutMapSteps {
 		mid := (lo + hi) / 2
 		p := lerp3(anchor, lab, mid)
-		if h.contains(labTo255(p), gamutMapTol) {
+		if h.contains(h.enc(p), gamutMapTol) {
 			lo = mid
 		} else {
 			hi = mid
@@ -249,7 +301,7 @@ func (h *inkHull) buildTable(minDE bool) [][3]float32 {
 					var out [3]float64
 					if minDE {
 						out = lab
-						if !h.contains(labTo255(lab), gamutMapTol) {
+						if !h.contains(h.enc(lab), gamutMapTol) {
 							out = h.surf.nearest(lab)
 						}
 					} else {
@@ -333,14 +385,14 @@ func headroomPalette(pal [][3]float64, toWhite bool) [][3]float64 {
 	return v.([][3]float64)
 }
 
-func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign, tempHeadroom, tempTint bool) image.Image {
+func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign, tempHeadroom, tempTint, tempLinear bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
 	}
 	if tempHeadroom || tempTint {
 		pal = headroomPalette(pal, tempTint)
 	}
-	h := inkHullFor(pal)
+	h := inkHullForSpace(pal, tempLinear)
 	h.tableOnce.Do(h.buildMapTable)
 	table := h.table
 	if tempHue {
@@ -356,7 +408,7 @@ func applyGamutMap(img image.Image, pal [][3]float64, tempHue, tempAlign, tempHe
 		})
 	}
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
-		if h.contains(labTo255(*lab), gamutMapTol) {
+		if h.contains(h.enc(*lab), gamutMapTol) {
 			return false
 		}
 		*lab = mappedIn(table, *lab)

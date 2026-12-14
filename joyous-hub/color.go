@@ -31,6 +31,7 @@ type ColorPipeline struct {
 	TempBluePlus           bool         // TEMP A/B: "[blue+]"
 	TempHeadroom           bool         // TEMP A/B: "[headroom]"
 	TempTint               bool         // TEMP A/B: "[tint]"
+	TempLinear             bool         // TEMP A/B: "[linear]"
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

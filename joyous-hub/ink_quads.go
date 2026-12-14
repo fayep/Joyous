@@ -18,26 +18,36 @@ import (
 const quadGrid = 65
 
 type inkQuads struct {
-	mask []uint8
+	mask   []uint8
+	linear bool
 }
 
 var inkQuadsCache sync.Map
 
-func inkQuadsFor(pal [][3]float64) *inkQuads {
-	var key [8][3]float64
+func inkQuadsFor(pal [][3]float64) *inkQuads { return inkQuadsForSpace(pal, false) }
+
+// inkQuadsForSpace: with linear, the tetrahedra are built on the inks'
+// linear-light values and maskFor takes encoded RGB and linearises it.
+func inkQuadsForSpace(pal [][3]float64, linear bool) *inkQuads {
+	var key [9][3]float64
 	copy(key[:], pal)
+	if linear {
+		key[8][0] = 1
+	}
 	if v, ok := inkQuadsCache.Load(key); ok {
 		return v.(*inkQuads)
 	}
-	v, _ := inkQuadsCache.LoadOrStore(key, buildInkQuads(pal))
+	v, _ := inkQuadsCache.LoadOrStore(key, buildInkQuads(pal, linear))
 	return v.(*inkQuads)
 }
 
-func buildInkQuads(pal [][3]float64) *inkQuads {
+func buildInkQuads(encPal [][3]float64, linear bool) *inkQuads {
+	hull := inkHullForSpace(encPal, linear)
+	pal := hull.pal
 	n := len(pal)
 	lum := make([]float64, n)
 	for i, p := range pal {
-		lum[i] = srgbToLAB(unitRGB(p))[0]
+		lum[i] = hull.dec(p)[0]
 	}
 	// Non-overlapping quadruples: the Delaunay tetrahedralisation of the ink
 	// colours (a 4-ink set is a tetrahedron when no other ink lies inside its
@@ -79,8 +89,7 @@ func buildInkQuads(pal [][3]float64) *inkQuads {
 			}
 		}
 	}
-	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid)}
-	hull := inkHullFor(pal)
+	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid), linear: linear}
 	hull.tableOnce.Do(hull.buildMapTable)
 	step := 255.0 / (quadGrid - 1)
 	parallelRows(quadGrid, func(r0, r1 int) {
@@ -91,7 +100,7 @@ func buildInkQuads(pal [][3]float64) *inkQuads {
 					if !hull.contains(t, gamutMapTol) {
 						// Outside: pixels here are mapped colours rounded onto
 						// the grid; use the nearest reachable colour.
-						t = labTo255(hull.mapped(srgbToLAB(unitRGB(t))))
+						t = hull.enc(hull.mapped(hull.dec(t)))
 					}
 					// The tetrahedron t is most nearly inside: the one whose
 					// smallest blend weight is largest (>= 0 when it contains t).
@@ -132,6 +141,9 @@ func minBarycentric(t, p0, p1, p2, p3 [3]float64) (float64, bool) {
 
 // maskFor is the ink set for an RGB colour (0 if no quadruple contains it).
 func (q *inkQuads) maskFor(rgb [3]float64) uint8 {
+	if q.linear {
+		rgb = [3]float64{lin255(rgb[0]), lin255(rgb[1]), lin255(rgb[2])}
+	}
 	var g [3]int
 	for k, v := range rgb {
 		g[k] = max(0, min(quadGrid-1, int(v*(quadGrid-1)/255+0.5)))
