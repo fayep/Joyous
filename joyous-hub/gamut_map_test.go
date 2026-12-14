@@ -83,3 +83,48 @@ func TestGamutMapPinkBecomesRedPlusWhite(t *testing.T) {
 		t.Fatalf("pink %v -> %v (hue %.0f°)", pink, out, hue)
 	}
 }
+
+// Every colour inside the gamut gets the inks of a tetrahedron that contains
+// it. With the ink set read from the nearest grid node, colours near a face
+// shared by two tetrahedra got the other one's inks (Mum's forehead on the
+// 28.5": red and khaki sets flipping in grid-cell blocks).
+func TestInkQuadsContainTheColour(t *testing.T) {
+	for _, pal := range [][][3]float64{testInks28, PaletteSamsungDisplay[:]} {
+		q := inkQuadsFor(pal)
+		h := inkHullFor(pal)
+		lp := h.pal
+		bad, n := 0, 0
+		for i := range 20000 {
+			// Pseudo-random blends of the inks: always inside the gamut.
+			var x [3]float64
+			wsum := 0.0
+			for k := range lp {
+				w := float64((i*7919+k*104729)%997) / 997
+				w = w * w * w
+				wsum += w
+				for c := range 3 {
+					x[c] += w * lp[k][c]
+				}
+			}
+			for c := range 3 {
+				x[c] /= wsum
+			}
+			rgb := [3]float64{enc255(x[0]), enc255(x[1]), enc255(x[2])}
+			m := q.maskFor(rgb)
+			n++
+			ok := false
+			for _, tt := range q.tets {
+				if tt.mask == m && tt.minWeight(x) >= -1e-3 {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				bad++
+			}
+		}
+		if bad > 0 {
+			t.Fatalf("%d of %d in-gamut colours got the inks of a tetrahedron not containing them", bad, n)
+		}
+	}
+}

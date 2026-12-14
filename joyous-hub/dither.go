@@ -110,7 +110,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	    mix as light, not as gamma-encoded values); closest reachable colour
 //	    by Oklab distance replaces gamut compression; no 2x2 mix affinity;
 //	    images drawn only in the panel's inks pass through undithered
-const renderVersion = 15
+//	16: each pixel's four inks from the tetrahedron containing its own colour,
+//	    not the nearest lookup-grid node's (crackle on smooth skin)
+const renderVersion = 16
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.

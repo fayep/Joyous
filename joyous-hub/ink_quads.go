@@ -19,8 +19,66 @@ import (
 // reachable colour.
 const quadGrid = 65
 
+// quadOutsideTol: a colour this far outside every tetrahedron overlapping its
+// cell (in blend weight) is outside the gamut and takes the node table, the
+// tetrahedron of its nearest reachable colour.
+const quadOutsideTol = 0.02
+
 type inkQuads struct {
-	mask []uint8
+	mask []uint8 // per grid node: the fallback for colours outside the gamut
+	// Per grid cell (quadGrid-1 per axis), the tetrahedra overlapping it
+	// (cellQuads[cellStart[c]:cellStart[c+1]]): a pixel's tetrahedron is
+	// chosen by its own colour, not the nearest node's. Taking the node's
+	// let a pixel near a shared face get the inks of a tetrahedron its colour
+	// is outside of; on Mum's forehead (28.5") the ink set flipped between
+	// red and khaki in grid-cell blocks, the error those inks couldn't pay
+	// back piled up, and smooth skin rendered as crackle and veins.
+	cellStart []int32
+	cellQuads []uint8
+	tets      []quadTet
+}
+
+// quadTet is one tetrahedron of inks with its barycentric map: the blend
+// weights of x are inv·(x - p0) for inks 1-3 and 1 minus their sum for ink 0.
+type quadTet struct {
+	p0   [3]float64
+	inv  [3][3]float64
+	mask uint8
+}
+
+func (t *quadTet) minWeight(x [3]float64) float64 {
+	r := sub3(x, t.p0)
+	var l [3]float64
+	for i := range 3 {
+		l[i] = dot3(t.inv[i], r)
+	}
+	return min(1-l[0]-l[1]-l[2], l[0], l[1], l[2])
+}
+
+func (t *quadTet) weights(x [3]float64) [4]float64 {
+	r := sub3(x, t.p0)
+	var l [3]float64
+	for i := range 3 {
+		l[i] = dot3(t.inv[i], r)
+	}
+	return [4]float64{1 - l[0] - l[1] - l[2], l[0], l[1], l[2]}
+}
+
+// newQuadTet builds the barycentric map of p0..p3; ok is false when they are
+// (nearly) coplanar.
+func newQuadTet(p0, p1, p2, p3 [3]float64, mask uint8) (quadTet, bool) {
+	u, v, w := sub3(p1, p0), sub3(p2, p0), sub3(p3, p0)
+	det := dot3(u, cross3(v, w))
+	if math.Abs(det) < 1e-6 {
+		return quadTet{}, false
+	}
+	// Rows of the inverse of the matrix with columns u, v, w.
+	vw, wu, uv := cross3(v, w), cross3(w, u), cross3(u, v)
+	t := quadTet{p0: p0, mask: mask}
+	for k := range 3 {
+		t.inv[0][k], t.inv[1][k], t.inv[2][k] = vw[k]/det, wu[k]/det, uv[k]/det
+	}
+	return t, true
 }
 
 var inkQuadsCache sync.Map
@@ -84,9 +142,57 @@ func buildInkQuads(encPal [][3]float64) *inkQuads {
 			}
 		}
 	}
-	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid)}
 	hull.tableOnce.Do(hull.buildMapTable)
 	step := 255.0 / (quadGrid - 1)
+	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid)}
+	for _, qd := range quads {
+		var m uint8
+		for _, i := range qd.ix {
+			m |= 1 << i
+		}
+		if t, ok := newQuadTet(pal[qd.ix[0]], pal[qd.ix[1]], pal[qd.ix[2]], pal[qd.ix[3]], m); ok {
+			q.tets = append(q.tets, t)
+		}
+	}
+	// A tetrahedron overlaps a cell unless one of its blend weights is
+	// negative at all eight corners (that face's plane separates them).
+	const nc = quadGrid - 1
+	cellLists := make([][]uint8, nc*nc*nc)
+	parallelRows(nc, func(r0, r1 int) {
+		for ri := r0; ri < r1; ri++ {
+			for gi := range nc {
+				for bi := range nc {
+					var list []uint8
+					for ti := range q.tets {
+						var maxW [4]float64
+						for k := range maxW {
+							maxW[k] = math.Inf(-1)
+						}
+						for c := range 8 {
+							x := [3]float64{
+								float64(ri+c>>2&1) * step,
+								float64(gi+c>>1&1) * step,
+								float64(bi+c&1) * step,
+							}
+							w := q.tets[ti].weights(x)
+							for k := range 4 {
+								maxW[k] = max(maxW[k], w[k])
+							}
+						}
+						if min(maxW[0], maxW[1], maxW[2], maxW[3]) >= 0 {
+							list = append(list, uint8(ti))
+						}
+					}
+					cellLists[(ri*nc+gi)*nc+bi] = list
+				}
+			}
+		}
+	})
+	q.cellStart = make([]int32, len(cellLists)+1)
+	for c, l := range cellLists {
+		q.cellStart[c+1] = q.cellStart[c] + int32(len(l))
+		q.cellQuads = append(q.cellQuads, l...)
+	}
 	parallelRows(quadGrid, func(r0, r1 int) {
 		for ri := r0; ri < r1; ri++ {
 			for gi := range quadGrid {
@@ -134,10 +240,29 @@ func minBarycentric(t, p0, p1, p2, p3 [3]float64) (float64, bool) {
 	return min(1-l1-l2-l3, l1, l2, l3), true
 }
 
-// maskFor is the ink set for an sRGB colour (0-255; 0 if no quadruple
-// contains it).
+// maskFor is the ink set for an sRGB colour (0-255): the inks of the
+// tetrahedron containing it (or most nearly containing it, just outside the
+// gamut); 0 if none is known.
 func (q *inkQuads) maskFor(rgb [3]float64) uint8 {
 	rgb = [3]float64{lin255(rgb[0]), lin255(rgb[1]), lin255(rgb[2])}
+	const nc = quadGrid - 1
+	var c [3]int
+	for k, v := range rgb {
+		c[k] = max(0, min(nc-1, int(v*nc/255)))
+	}
+	ci := (c[0]*nc+c[1])*nc + c[2]
+	if lo, hi := q.cellStart[ci], q.cellStart[ci+1]; lo < hi {
+		best, bestW := uint8(0), math.Inf(-1)
+		for _, ti := range q.cellQuads[lo:hi] {
+			t := &q.tets[ti]
+			if w := t.minWeight(rgb); w > bestW {
+				best, bestW = t.mask, w
+			}
+		}
+		if bestW >= -quadOutsideTol {
+			return best
+		}
+	}
 	var g [3]int
 	for k, v := range rgb {
 		g[k] = max(0, min(quadGrid-1, int(v*(quadGrid-1)/255+0.5)))
