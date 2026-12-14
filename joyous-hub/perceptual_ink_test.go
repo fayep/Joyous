@@ -15,7 +15,7 @@ func TestPerceptualInkPicksRedForLipstick(t *testing.T) {
 	if got := nearestColor(lips, pal); got != brown {
 		t.Fatalf("premise: RGB-nearest ink should be brown (%d), got %d", brown, got)
 	}
-	if got := nearestColorThresholdModPeach(lips, lips, 0, pal, paletteLab(pal), 0, 0, 0); got != red {
+	if got := nearestColorThresholdModPeach(lips, lips, 0, pal, paletteLab(pal), nil, 0, 0, 0); got != red {
 		t.Fatalf("perceptual choice picked ink %d, want red (%d)", got, red)
 	}
 }
@@ -52,7 +52,7 @@ func TestPerceptualInkKeepsDarkBlueOutOfSkin(t *testing.T) {
 		if nearest != blue {
 			t.Fatalf("premise: %v should be LAB-nearest the blue ink, got %d", skin, nearest)
 		}
-		if got := nearestColorThresholdModPeach(skin, skin, 0, lounge, labC, 0, 0, 0); got == blue {
+		if got := nearestColorThresholdModPeach(skin, skin, 0, lounge, labC, nil, 0, 0, 0); got == blue {
 			t.Fatalf("violet-tinted skin %v drawn with the dark blue ink", skin)
 		}
 	}

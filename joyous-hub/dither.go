@@ -843,8 +843,12 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	})
 
 	var palLab [][3]float64
+	var quads *inkQuads
 	if opts.PerceptualInk {
 		palLab = paletteLab(palette)
+		if len(palette) >= 4 && len(palette) <= 8 {
+			quads = inkQuadsFor(palette)
+		}
 	}
 
 	// Detail and colour edges are measured on detailSrc (see stuckiOptions).
@@ -886,7 +890,7 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 		}
 		sp := src.Pix[src.PixOffset(b.Min.X+x, b.Min.Y+y):]
 		srcPx := [3]float64{float64(sp[0]), float64(sp[1]), float64(sp[2])}
-		idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, palLab, x, y, opts.ThresholdMod)
+		idx := nearestColorThresholdModPeach(pick, srcPx, peachW[y][x], palette, palLab, quads, x, y, opts.ThresholdMod)
 		out[y][x] = byte(idx)
 		wts := &stuckiKernelWeights
 		if wrow != nil {
@@ -1914,7 +1918,7 @@ func nearestColor(rgb [3]float64, palette [][3]float64) int {
 // With palLab (the palette's LAB) the two inks are the LAB-nearest of the
 // perceptualCandidates RGB-nearest (see perceptual_ink.go), and the
 // modulation measures between them in LAB.
-func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette, palLab [][3]float64, x, y int, strength float64) int {
+func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, palette, palLab [][3]float64, quads *inkQuads, x, y int, strength float64) int {
 	if strength <= 0 && palLab == nil {
 		return nearestColor(rgb, palette)
 	}
@@ -1924,7 +1928,12 @@ func nearestColorThresholdModPeach(rgb, srcRGB [3]float64, srcPeach float64, pal
 	var candidate uint8 // bit i: ink i may be chosen (perceptual choice)
 	if palLab != nil {
 		pl = pickLab(rgb)
-		candidate = rgbNearestSet(rgb, palette, perceptualCandidates)
+		if quads != nil {
+			candidate = quads.maskFor(srcRGB)
+		}
+		if candidate == 0 {
+			candidate = rgbNearestSet(rgb, palette, perceptualCandidates)
+		}
 	}
 	for i, c := range palette {
 		var d float64

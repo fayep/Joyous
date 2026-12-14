@@ -129,6 +129,10 @@ const (
 	gamutMapTol   = 0.5  // RGB units: inside within this counts as reachable
 	gamutMapSteps = 20   // bisection steps along the line to the anchor
 	gamutMapCuspC = 20.0 // C* (from the panel's grey) by which the anchor is the cusp
+	// gamutMapMaxDL caps how far the anchor's lightness moves from the
+	// colour's: a hue whose cusp is very dark (violet, magenta) would
+	// otherwise go nearly black, and lightness reads first.
+	gamutMapMaxDL = 10.0
 )
 
 // panelGrey is the panel's own grey at lightness L: the mix of its black and
@@ -164,7 +168,9 @@ func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
 	// The blend by chroma keeps the mapping continuous.
 	c, hb, _, _ := h.lut.polar(lab)
 	w := smoothstep01(c / gamutMapCuspC)
-	anchor := h.panelGrey(lab[0] + w*(h.lut.cusp[hb]-lab[0]))
+	shift := w * (h.lut.cusp[hb] - lab[0])
+	shift = math.Max(-gamutMapMaxDL, math.Min(gamutMapMaxDL, shift))
+	anchor := h.panelGrey(lab[0] + shift)
 	lo, hi := 0.0, 1.0 // fraction of the way from anchor to lab
 	for range gamutMapSteps {
 		mid := (lo + hi) / 2
