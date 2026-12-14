@@ -175,10 +175,6 @@ func (s *ImageStore) inkjoy28Render(id string, portrait bool, colorOverride []Pa
 	return r, nil
 }
 
-// inkjoy28PanelNeutral is the 28.5"'s ColorPipeline.PanelNeutral (see
-// adaptToPanelNeutralStrength).
-const inkjoy28PanelNeutral = 0.5
-
 // inkjoy28RenderImage renders a panel-native 2160x3060 image (from
 // inkjoy28PanelImage) to ink indices and luminance transition steps.
 func inkjoy28RenderImage(img image.Image, flatRGB bool, pipe ColorPipeline, colorOverride []PaletteRGB) (ij28Render, error) {
@@ -190,7 +186,6 @@ func inkjoy28RenderImage(img image.Image, flatRGB bool, pipe ColorPipeline, colo
 	} else {
 		// Dither against the 8-ink 28.5" palette (not pipe.InkJoyDisplay, the 10"'s
 		// 6-ink set); goldenrod/orange (6,7) widen the dither gamut.
-		pipe.PanelNeutral = inkjoy28PanelNeutral
 		indices = StuckiTwoPalette(img, inkjoy28Palette(colorOverride), pipe, false, stuckiOptionsInkJoy(pipe))
 	}
 	if len(indices) != ij28H || len(indices[0]) != ij28W {

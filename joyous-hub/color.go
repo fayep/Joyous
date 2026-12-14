@@ -19,13 +19,10 @@ type ColorPipeline struct {
 	// ChromaCompensation boosts each hue by what the panel loses there
 	// (chroma_comp.go); AutoWhiteBalance removes cool casts (whitebalance.go).
 	// Both apply to photos only.
-	ChromaCompensation bool
-	AutoWhiteBalance   bool
-	chromaGains        *chromaGains // set by StuckiTwoPalette for the display palette
-	chromaCap          *gamutLUT    // the panel's reach: compensation stops there
-	// PanelNeutral is how far colour photos are moved onto the panel's own
-	// grey axis (adaptToPanelNeutral), 0..1; set per panel by the renderer.
-	PanelNeutral           float64
+	ChromaCompensation     bool
+	AutoWhiteBalance       bool
+	chromaGains            *chromaGains // set by StuckiTwoPalette for the display palette
+	chromaCap              *gamutLUT    // the panel's reach: compensation stops there
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

@@ -13,19 +13,7 @@ import "image"
 // for colour photos the eye does not adapt to the panel's grey, and the
 // shift turned greys and whites blue and merged nearby hues.
 func adaptToPanelNeutral(img image.Image, displayPalette [][3]float64) image.Image {
-	return adaptToPanelNeutralStrength(img, displayPalette, 1)
-}
-
-// adaptToPanelNeutralStrength applies the shift scaled by s (0..1).
-//
-// Per panel (ColorPipeline.PanelNeutral): the lounge Samsung renders colour
-// photos best with none (shifted, gravel and white paint read blue and the
-// two yellows of Mum & Dad @ Winery's house merged). The 28.5" InkJoy needs
-// some: its red ink is orange-red, and without the shift's cool tint pink
-// skin rendered orange-tan (Dad in Mum & Dad HQ, cheek hue 24° -> 39°; half
-// strength 33°).
-func adaptToPanelNeutralStrength(img image.Image, displayPalette [][3]float64, s float64) image.Image {
-	if len(displayPalette) < 2 || s <= 0 {
+	if len(displayPalette) < 2 {
 		return img
 	}
 	black := srgbToLAB(unitRGB(displayPalette[0]))
@@ -37,8 +25,8 @@ func adaptToPanelNeutralStrength(img image.Image, displayPalette [][3]float64, s
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		t := (lab[0] - black[0]) / span
 		t = max(0, min(1, t))
-		lab[1] += s * (black[1] + t*(white[1]-black[1]))
-		lab[2] += s * (black[2] + t*(white[2]-black[2]))
+		lab[1] += black[1] + t*(white[1]-black[1])
+		lab[2] += black[2] + t*(white[2]-black[2])
 		return true
 	})
 }

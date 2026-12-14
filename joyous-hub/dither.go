@@ -1315,13 +1315,12 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	if pipe.PortraitEnhance && pipe.PortraitStrength > 0 && !flatRGB {
 		src = ApplySkinToneProcessing(src, pipe.PortraitStrength)
 	}
-	switch {
-	case mono:
+	if mono {
 		// Black and white renders in the panel's own grey (silver/blue).
+		// Colour photos keep true neutral: shifted onto the lounge's bluish
+		// grey axis, gravel and white paint read blue and the two yellows of
+		// Mum & Dad @ Winery's house merged (checked on the lounge, 13 Dec 2026).
 		src = adaptToPanelNeutral(src, displayPalette)
-	case isPhoto && pipe.PanelNeutral > 0:
-		// Colour photos only as far as the panel asks (see PanelNeutral).
-		src = adaptToPanelNeutralStrength(src, displayPalette, pipe.PanelNeutral)
 	}
 	if flatRGB {
 		opts.ColorDetail = 0
