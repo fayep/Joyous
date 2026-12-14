@@ -112,7 +112,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	    images drawn only in the panel's inks pass through undithered
 //	16: each pixel's four inks from the tetrahedron containing its own colour,
 //	    not the nearest lookup-grid node's (crackle on smooth skin)
-const renderVersion = 16
+//	17: photos' dots swapped towards the photo's fine detail (swapForDetail)
+const renderVersion = 17
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1363,7 +1364,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		// so the indices mean the same in the full palette.
 		return StuckiDither(src, displayPalette[:2], opts)
 	}
-	return StuckiDither(src, displayPalette, opts)
+	idx := StuckiDither(src, displayPalette, opts)
+	if isPhoto {
+		swapForDetail(idx, displayPalette, photo, stuckiDetailSwap)
+	}
+	return idx
 }
 
 func applyPreDitherNoise(img image.Image, strength float64) *image.RGBA {
@@ -2264,4 +2269,85 @@ func inkSeparated(img image.Image, pal [][3]float64) ([][]byte, bool) {
 func smoothstep01(t float64) float64 {
 	t = max(0, min(1, t))
 	return t * t * (3 - 2*t)
+}
+
+// stuckiDetailSwap is swapForDetail's threshold (L* x L*). At 30, fine
+// detail kept (1-2.5 px, rendered vs source, 23 photos) went 0.829 -> 0.954
+// on the lounge and 0.779 -> 0.859 on the 28.5" with colour error at viewing
+// distance unchanged; on the panels it re-separated the forks of Lightning
+// over DD without looking oversharpened. 100 was more conservative (0.891,
+// 0.809) and lost on the panels.
+const stuckiDetailSwap = 30.0
+
+// swapForDetail rearranges the dither's dots so darker inks sit on the dark
+// side of the photo's fine detail: neighbouring pixels p, q swap inks when
+// (D(p) - D(q)) * (L(ink q) - L(ink p)) > tau, where D is the photo's
+// lightness minus its blur (sigma 1.5 px). Swaps keep every neighbourhood's
+// inks, so the colour at viewing distance is unchanged, and smooth areas (no
+// detail) keep the dither's texture.
+//
+// Why it's needed: the gamut map moves each out-of-reach colour to the
+// closest reachable one independently, which flattens local contrast where
+// an area is out of reach (fine detail in the dither's target fell from
+// 0.68 to 0.63 of the source's when the map arrived). Putting the detail
+// back into the target pushed it out of reach again and cost colour; moving
+// dots the dither has already chosen costs none.
+func swapForDetail(idx [][]byte, pal [][3]float64, photo image.Image, tau float64) {
+	h := len(idx)
+	if h == 0 {
+		return
+	}
+	w := len(idx[0])
+	inkL := make([]float64, len(pal))
+	for i, c := range pal {
+		inkL[i] = srgbToLAB(unitRGB(c))[0]
+	}
+	li := toLabImage(photo)
+	if li.rect.Dx() != w || li.rect.Dy() != h {
+		return
+	}
+	L := make([]float32, w*h)
+	for i, p := range li.lab {
+		L[i] = float32(p[0])
+	}
+	const sigma = 1.5
+	bl := gaussianBlurPlane(L, w, h, sigma)
+	D := make([]float64, w*h)
+	for i := range D {
+		D[i] = float64(L[i] - bl[i])
+	}
+	for pass := 0; pass < 2; pass++ {
+		moved := make([]bool, w*h)
+		for y := range h {
+			for x := range w {
+				p := y*w + x
+				if moved[p] {
+					continue
+				}
+				best, bestG := -1, tau
+				for _, o := range [4][2]int{{1, 0}, {0, 1}, {1, 1}, {-1, 1}} {
+					nx, ny := x+o[0], y+o[1]
+					if nx < 0 || nx >= w || ny >= h {
+						continue
+					}
+					q := ny*w + nx
+					if moved[q] {
+						continue
+					}
+					a, b := idx[y][x], idx[ny][nx]
+					if a == b {
+						continue
+					}
+					if g := (D[p] - D[q]) * (inkL[b] - inkL[a]); g > bestG {
+						best, bestG = q, g
+					}
+				}
+				if best >= 0 {
+					qx, qy := best%w, best/w
+					idx[y][x], idx[qy][qx] = idx[qy][qx], idx[y][x]
+					moved[p], moved[best] = true, true
+				}
+			}
+		}
+	}
 }
