@@ -99,6 +99,7 @@ func (s *ImageStore) colorPipelineForMeta(meta ImageMeta) ColorPipeline {
 	if meta.ChromaBoost != nil {
 		pipe.LABChromaEnabled = *meta.ChromaBoost
 	}
+	pipe.TempNoGamutMap = strings.Contains(meta.Name, "[no gamut map]") // TEMP A/B
 	return pipelineForPeople(pipe, meta.PeopleLikely)
 }
 
