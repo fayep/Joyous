@@ -13,36 +13,31 @@ import (
 // (Delaunay) and each pixel's ink choice is restricted to the four inks of
 // the tetrahedron containing its target colour.
 //
-// Tabulated per palette on a 65^3 RGB grid; grid points just outside the
-// gamut take the tetrahedron of their nearest reachable colour.
+// The tetrahedra are built on the inks' linear-light colours (side-by-side
+// dots average as light). Tabulated per palette on a 65^3 linear-light grid;
+// grid points just outside the gamut take the tetrahedron of their nearest
+// reachable colour.
 const quadGrid = 65
 
 type inkQuads struct {
-	mask   []uint8
-	linear bool
+	mask []uint8
 }
 
 var inkQuadsCache sync.Map
 
-func inkQuadsFor(pal [][3]float64) *inkQuads { return inkQuadsForSpace(pal, false) }
-
-// inkQuadsForSpace: with linear, the tetrahedra are built on the inks'
-// linear-light values and maskFor takes encoded RGB and linearises it.
-func inkQuadsForSpace(pal [][3]float64, linear bool) *inkQuads {
-	var key [9][3]float64
+// inkQuadsFor returns the (cached) quadruples of an sRGB palette.
+func inkQuadsFor(pal [][3]float64) *inkQuads {
+	var key [8][3]float64
 	copy(key[:], pal)
-	if linear {
-		key[8][0] = 1
-	}
 	if v, ok := inkQuadsCache.Load(key); ok {
 		return v.(*inkQuads)
 	}
-	v, _ := inkQuadsCache.LoadOrStore(key, buildInkQuads(pal, linear))
+	v, _ := inkQuadsCache.LoadOrStore(key, buildInkQuads(pal))
 	return v.(*inkQuads)
 }
 
-func buildInkQuads(encPal [][3]float64, linear bool) *inkQuads {
-	hull := inkHullForSpace(encPal, linear)
+func buildInkQuads(encPal [][3]float64) *inkQuads {
+	hull := inkHullFor(encPal)
 	pal := hull.pal
 	n := len(pal)
 	lum := make([]float64, n)
@@ -89,7 +84,7 @@ func buildInkQuads(encPal [][3]float64, linear bool) *inkQuads {
 			}
 		}
 	}
-	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid), linear: linear}
+	q := &inkQuads{mask: make([]uint8, quadGrid*quadGrid*quadGrid)}
 	hull.tableOnce.Do(hull.buildMapTable)
 	step := 255.0 / (quadGrid - 1)
 	parallelRows(quadGrid, func(r0, r1 int) {
@@ -139,11 +134,10 @@ func minBarycentric(t, p0, p1, p2, p3 [3]float64) (float64, bool) {
 	return min(1-l1-l2-l3, l1, l2, l3), true
 }
 
-// maskFor is the ink set for an RGB colour (0 if no quadruple contains it).
+// maskFor is the ink set for an sRGB colour (0-255; 0 if no quadruple
+// contains it).
 func (q *inkQuads) maskFor(rgb [3]float64) uint8 {
-	if q.linear {
-		rgb = [3]float64{lin255(rgb[0]), lin255(rgb[1]), lin255(rgb[2])}
-	}
+	rgb = [3]float64{lin255(rgb[0]), lin255(rgb[1]), lin255(rgb[2])}
 	var g [3]int
 	for k, v := range rgb {
 		g[k] = max(0, min(quadGrid-1, int(v*(quadGrid-1)/255+0.5)))

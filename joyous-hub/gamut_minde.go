@@ -2,13 +2,12 @@ package main
 
 import "math"
 
-// Minimum-ΔE gamut mapping: an out-of-reach colour becomes the closest colour
-// (CIE76 ΔE, LAB distance) the inks can mix. The hull's surface is made of
+// Closest-colour gamut mapping: an out-of-reach colour becomes the closest
+// colour the inks can mix, by a weighted distance in Oklab (see dist). The hull's surface is made of
 // mixes of three inks, so it is sampled per ink triple on a coarse barycentric
 // grid, and the best few samples are refined by a local pattern search.
 
 type hullSurface struct {
-	ok   bool // distances in scaled Oklab (linear-light hulls)
 	dec  func([3]float64) [3]float64
 	pal  [][3]float64
 	tris [][3]int
@@ -24,7 +23,7 @@ type surfPt struct {
 const surfSteps = 16
 
 func (h *inkHull) buildSurface(pal [][3]float64) *hullSurface {
-	s := &hullSurface{pal: pal, dec: h.dec, ok: h.linear}
+	s := &hullSurface{pal: pal, dec: h.dec}
 	n := len(pal)
 	for i := range n {
 		for j := i + 1; j < n; j++ {
@@ -71,14 +70,12 @@ func (s *hullSurface) lab(t int, u, v float64) [3]float64 {
 
 // Weights on ΔL² and ΔH² against ΔC². Plain ΔE (1, 1) took chroma at the
 // expense of lightness: a pink ball (L*48) became dark red (L*32). Lightness
-// at 9 keeps it within ~3 L* and lands pink on the panel's red + white mix
-// (hue 32°, C* 14) instead of a grey at its own hue (C* 6); hue at 2 stops
-// out-of-reach magenta turning red.
+// at 9 keeps it within a few L* and lands pink on the panel's red + white mix
+// instead of a grey at its own hue; hue at 2 stops out-of-reach magenta
+// turning red.
 const minDEwL, minDEwH = 9.0, 2.0
 
-func dist2(a, b [3]float64) float64 { return dist2w(a, b, minDEwL, minDEwH) }
-
-func dist2w(a, b [3]float64, minDEwL, minDEwH float64) float64 {
+func dist2(a, b [3]float64) float64 {
 	dL := a[0] - b[0]
 	ca, cb := math.Hypot(a[1], a[2]), math.Hypot(b[1], b[2])
 	dC := ca - cb
@@ -87,14 +84,8 @@ func dist2w(a, b [3]float64, minDEwL, minDEwH float64) float64 {
 	return minDEwL*dL*dL + dC*dC + minDEwH*dH2
 }
 
-// nearest returns the reachable colour closest to lab.
-func (s *hullSurface) nearest(lab [3]float64) [3]float64 {
-	return s.nearestW(lab, minDEwL, minDEwH)
-}
-
-// nearestW is nearest with the given weights on ΔL² and ΔH².
-func (s *hullSurface) nearestW(lab0 [3]float64, wL, wH float64) [3]float64 {
-	dist2 := func(a, b [3]float64) float64 { return dist2w(a, b, wL, wH) }
+// nearest returns the reachable colour closest to lab0.
+func (s *hullSurface) nearest(lab0 [3]float64) [3]float64 {
 	lab := s.dist(lab0)
 	const keep = 3
 	var best [keep]int
@@ -149,18 +140,12 @@ func (s *hullSurface) nearestW(lab0 [3]float64, wL, wH float64) [3]float64 {
 	return out
 }
 
-// dist converts LAB to the space surface distances are measured in. Linear-
-// light hulls use Oklab (scaled: L x100, a, b x400, so its chroma spans about
-// what CIELAB's does): CIELAB's hue bends in the blues (sRGB blue sits at
-// 306°, where a panel red + blue mix looks purple), so with red + blue
-// correctly understood as purple, the closest-colour choice turned Snowdon's
-// blue mountains violet. Oklab keeps blue hues perceptually constant.
-func (s *hullSurface) dist(lab [3]float64) [3]float64 {
-	if !s.ok {
-		return lab
-	}
-	return oklabScaled(lab)
-}
+// dist converts LAB to the space surface distances are measured in: Oklab,
+// scaled (L x100, a, b x400) so its chroma spans about what CIELAB's does.
+// CIELAB's hue bends in the blues (sRGB blue sits at 306°, where a panel
+// red + blue mix looks purple), so closest by CIELAB turned Snowdon's blue
+// mountains violet. Oklab keeps blue hues perceptually constant.
+func (s *hullSurface) dist(lab [3]float64) [3]float64 { return oklabScaled(lab) }
 
 func oklabScaled(lab [3]float64) [3]float64 {
 	c := labToLinearRGB(lab)

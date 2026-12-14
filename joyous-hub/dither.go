@@ -106,7 +106,11 @@ const stuckiPeachThresholdExtra = 0.28
 //	    casts; the per-image chroma boost is now 1.15x on top; colour photos
 //	    no longer adapted to the panel's grey axis; black-and-white photos
 //	    detected and rendered in black and white ink
-const renderVersion = 14
+//	15: error diffusion, gamut map and ink quadruples in linear light (dots
+//	    mix as light, not as gamma-encoded values); closest reachable colour
+//	    by Oklab distance replaces gamut compression; no 2x2 mix affinity;
+//	    images drawn only in the panel's inks pass through undithered
+const renderVersion = 15
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -145,9 +149,7 @@ type stuckiOptions struct {
 	// noise count as detail or hue edges. (ColorEdges' luminance step still
 	// comes from the processed, noisy image, as before ColorEdges existed;
 	// the noise there is ±3, well under stuckiEdgeSoft.)
-	detailSrc   image.Image
-	tempNoQuads bool // TEMP A/B
-	linearLight bool // TEMP A/B "[linear]": error diffusion in linear light
+	detailSrc image.Image
 }
 
 // stuckiOptionsSamsung is the production photo dither (see stuckiOptionsPhoto).
@@ -822,16 +824,11 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 				g := float64(row[i+1])
 				bv := float64(row[i+2])
 				base := (x + 2) * 3
-				if opts.linearLight {
-					// Error carried in linear light, as dots mix optically.
-					buf[y+2][base] = lin255(r)
-					buf[y+2][base+1] = lin255(g)
-					buf[y+2][base+2] = lin255(bv)
-				} else {
-					buf[y+2][base] = r
-					buf[y+2][base+1] = g
-					buf[y+2][base+2] = bv
-				}
+				// The error is carried in linear light: side-by-side dots
+				// average as light, not as gamma-encoded values.
+				buf[y+2][base] = lin255(r)
+				buf[y+2][base+1] = lin255(g)
+				buf[y+2][base+2] = lin255(bv)
 				if lum != nil {
 					lum[y][x] = 0.2126*r + 0.7152*g + 0.0722*bv
 				}
@@ -855,8 +852,8 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	var quads *inkQuads
 	if opts.PerceptualInk {
 		palLab = paletteLab(palette)
-		if len(palette) >= 4 && len(palette) <= 8 && !opts.tempNoQuads {
-			quads = inkQuadsForSpace(palette, opts.linearLight)
+		if len(palette) >= 4 && len(palette) <= 8 {
+			quads = inkQuadsFor(palette)
 		}
 	}
 
@@ -886,19 +883,15 @@ func StuckiDither(img image.Image, palette [][3]float64, opts stuckiOptions) [][
 	}
 	// step dithers pixel (x, y) and spreads its error with the given taps
 	// and per-pixel tap weights (nil: the plain kernel).
-	errPal := palette
-	if opts.linearLight {
-		errPal = linearPalette(palette)
-	}
+	errPal := linearPalette(palette)
 	step := func(x, y int, taps *[stuckiTapCount]stuckiTap, wrow []float64) {
 		by, bx := y+2, (x+2)*3
 		pr := clamp255(buf[by][bx])
 		pg := clamp255(buf[by][bx+1])
 		pb := clamp255(buf[by][bx+2])
-		pick := [3]float64{pr, pg, pb}
-		if opts.linearLight {
-			pick = [3]float64{enc255(pr), enc255(pg), enc255(pb)}
-		}
+		// The ink is chosen on the encoded colour (the perceptual choice and
+		// colour detail work in sRGB).
+		pick := [3]float64{enc255(pr), enc255(pg), enc255(pb)}
 		if detail != nil {
 			k := opts.ColorDetail
 			d := detail[y][x]
@@ -1291,7 +1284,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		img = li
 		isPhoto = true
 		if pipe.ChromaCompensation && !mono {
-			pipe.chromaGains = chromaGainsFor(displayPalette, pipe.TempLinear)
+			pipe.chromaGains = chromaGainsFor(displayPalette)
 			pipe.chromaCap = gamutLUTFor(displayPalette)
 		}
 	}
@@ -1334,9 +1327,6 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		if shouldApplyInkAffinity(pipe, src, flatRGB) {
 			src = ApplyInkAffinity(src, displayPalette, pipe.LABInkAffinityStrength, pipe.PortraitEnhance)
 		}
-		if shouldApplyInkAffinityMix(pipe, src, flatRGB) {
-			src = ApplyInkAffinityMix(src, displayPalette, pipe.LABInkAffinityMixStrength, pipe.PortraitEnhance)
-		}
 	}
 	if pipe.PortraitEnhance && pipe.PortraitStrength > 0 && !flatRGB {
 		src = ApplySkinToneProcessing(src, pipe.PortraitStrength)
@@ -1355,15 +1345,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		// The exact map replaces the approximate gamut compression (which
-		// could itself land just outside the panel's reach).
-		opts.tempNoQuads = pipe.TempNoQuads
-		opts.linearLight = pipe.TempLinear
-		if pipe.TempNoGamutMap {
-			src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
-		} else {
-			src = applyGamutMap(src, displayPalette, pipe.TempHueMap, pipe.TempAlign, pipe.TempHeadroom, pipe.TempTint, pipe.TempLinear)
-		}
+		src = applyGamutMap(src, displayPalette)
 	}
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
@@ -1378,11 +1360,6 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		// Black (0) and white (1) are the first two inks of every palette,
 		// so the indices mean the same in the full palette.
 		return StuckiDither(src, displayPalette[:2], opts)
-	}
-	if pipe.TempBluePlus && len(displayPalette) >= 5 {
-		// TEMP A/B: only the dither sees the stronger blue; the gamut map
-		// still aims at the measured ink.
-		displayPalette = bluePlusPalette(displayPalette)
 	}
 	return StuckiDither(src, displayPalette, opts)
 }
@@ -2280,4 +2257,9 @@ func inkSeparated(img image.Image, pal [][3]float64) ([][]byte, bool) {
 		}
 	}
 	return out, true
+}
+
+func smoothstep01(t float64) float64 {
+	t = max(0, min(1, t))
+	return t * t * (3 - 2*t)
 }

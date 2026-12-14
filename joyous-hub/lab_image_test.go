@@ -81,25 +81,27 @@ func TestLabImageMatchesRGBAPath(t *testing.T) {
 	}
 }
 
-// The gamut compression on the production path (a labImage) still pulls an
-// out-of-reach bright yellow into the inks' range.
-func TestGamutCompressionOnLabImage(t *testing.T) {
-	pal := gamutTestPalette()
+// The gamut map keeps a labImage a labImage and brings an out-of-reach
+// bright yellow into the inks' reach.
+func TestGamutMapOnLabImage(t *testing.T) {
+	pal := PaletteSamsungDisplay[:]
 	white := srgbToLAB(unitRGB(pal[1]))[0]
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	rgb := labToSRGB([3]float64{white - 3, -2, 85})
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = floatTo8(rgb[0]), floatTo8(rgb[1]), floatTo8(rgb[2]), 255
 	}
-	// Vary one pixel so the image counts as a photo.
-	img.Pix[0]++
+	img.Pix[0]++ // vary one pixel so the image counts as a photo
 	li := toLabImage(img)
-	out, ok := applyGamutCompression(li, pal, false).(*labImage)
+	out, ok := applyGamutMap(li, pal).(*labImage)
 	if !ok {
-		t.Fatal("gamut compression on a labImage should return a labImage")
+		t.Fatal("gamut map on a labImage should return a labImage")
 	}
 	in, got := li.lab[9], out.lab[9]
-	if c0, c1 := math.Hypot(in[1], in[2]), math.Hypot(got[1], got[2]); c1 >= c0-10 {
-		t.Fatalf("chroma %.1f -> %.1f: want it compressed", c0, c1)
+	if c0, c1 := math.Hypot(in[1], in[2]), math.Hypot(got[1], got[2]); c1 >= c0 {
+		t.Fatalf("chroma %.1f -> %.1f: want it reduced", c0, c1)
+	}
+	if h := inkHullFor(pal); !h.contains(h.enc(got), gamutMapTol+1) {
+		t.Fatalf("mapped %v not reachable", got)
 	}
 }

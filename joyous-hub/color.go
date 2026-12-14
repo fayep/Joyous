@@ -23,15 +23,6 @@ type ColorPipeline struct {
 	AutoWhiteBalance       bool
 	chromaGains            *chromaGains // set by StuckiTwoPalette for the display palette
 	chromaCap              *gamutLUT    // the panel's reach: compensation stops there
-	TempNoGamutMap         bool         // TEMP A/B: "[-map]" or "[no gamut map]" in the image name
-	TempNoQuads            bool         // TEMP A/B: "[-quads]"
-	TempNoMix              bool         // TEMP A/B: "[-mix]"
-	TempHueMap             bool         // TEMP A/B: "[hue map]"
-	TempAlign              bool         // TEMP A/B: "[align]"
-	TempBluePlus           bool         // TEMP A/B: "[blue+]"
-	TempHeadroom           bool         // TEMP A/B: "[headroom]"
-	TempTint               bool         // TEMP A/B: "[tint]"
-	TempLinear             bool         // TEMP A/B: "[linear]"
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool
@@ -48,8 +39,6 @@ type ColorPipeline struct {
 	PortraitStrength          float64
 	LABInkAffinityEnabled     bool
 	LABInkAffinityStrength    float64
-	LABInkAffinityMixEnabled  bool
-	LABInkAffinityMixStrength float64
 	LABInkAffinityRayEnabled  bool
 	LABInkAffinityRayStrength float64
 	SharpenEnabled            bool
@@ -61,7 +50,7 @@ type ColorPipeline struct {
 }
 
 // standardColorPipeline is the render pipeline every frame uses: sharpening,
-// the dynamic-range fit and the mix and ray ink affinities, dithered against
+// the dynamic-range fit and the ray ink affinity, dithered against
 // the calibrated palettes. Per-device palettes (Device.ColorOverride) and the
 // per-image chroma boost (ImageMeta.ChromaBoost) are applied on top.
 func standardColorPipeline() ColorPipeline {
@@ -71,8 +60,6 @@ func standardColorPipeline() ColorPipeline {
 		AutoWhiteBalance:          true,
 		LABDynamicRangeEnabled:    true,
 		LABDynamicRangeStops:      3.5,
-		LABInkAffinityMixEnabled:  true,
-		LABInkAffinityMixStrength: 1.0,
 		LABInkAffinityRayEnabled:  true,
 		LABInkAffinityRayStrength: 1.0,
 		SharpenEnabled:            true,

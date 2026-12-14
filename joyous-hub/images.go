@@ -99,20 +99,6 @@ func (s *ImageStore) colorPipelineForMeta(meta ImageMeta) ColorPipeline {
 	if meta.ChromaBoost != nil {
 		pipe.LABChromaEnabled = *meta.ChromaBoost
 	}
-	// TEMP A/B tokens: "[-map]", "[-quads]", "[-mix]" (any combination, e.g.
-	// "[-map -mix]"); "[no gamut map]" is the older spelling of -map -quads.
-	if i := strings.Index(meta.Name, "["); i >= 0 {
-		tok := meta.Name[i:]
-		pipe.TempNoGamutMap = strings.Contains(tok, "-map") || strings.Contains(tok, "no gamut map")
-		pipe.TempNoQuads = strings.Contains(tok, "-quads") || strings.Contains(tok, "no gamut map")
-		pipe.TempNoMix = strings.Contains(tok, "-mix")
-		pipe.TempHueMap = strings.Contains(tok, "hue map")
-		pipe.TempAlign = strings.Contains(tok, "align")
-		pipe.TempBluePlus = strings.Contains(tok, "blue+")
-		pipe.TempHeadroom = strings.Contains(tok, "headroom")
-		pipe.TempTint = strings.Contains(tok, "tint")
-		pipe.TempLinear = strings.Contains(tok, "linear")
-	}
 	return pipelineForPeople(pipe, meta.PeopleLikely)
 }
 

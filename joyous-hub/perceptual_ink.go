@@ -4,7 +4,8 @@ import "sync"
 
 // Perceptual ink choice. Among the perceptualCandidates inks nearest in RGB,
 // the dither picks each pixel's ink (and the second candidate for threshold
-// modulation) by CIELAB distance; the error it diffuses stays in RGB.
+// modulation) by CIELAB distance; the error it diffuses stays in RGB (linear
+// light).
 //
 // In RGB a dusky pink lipstick is nearer the 28.5"'s brown ink than its red,
 // so lips were drawn in brown and white dots and came out paler than the

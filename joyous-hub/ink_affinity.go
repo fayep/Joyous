@@ -139,3 +139,17 @@ func shouldApplyInkAffinity(pipe ColorPipeline, img image.Image, flatRGB bool) b
 	}
 	return moreColorsThan(img, 6)
 }
+
+func applyInkAffinityToward(img image.Image, target func([3]float64) [3]float64, strength float64, portraitEnhance bool) image.Image {
+	return labMap(img, func(_, _ int, p *[3]float64) bool {
+		lab := *p
+		inkLab := target(lab)
+
+		t := inkAffinityWeight(lab, strength, portraitEnhance)
+		newLab := lab
+		newLab[1] = lab[1] + t*(inkLab[1]-lab[1])
+		newLab[2] = lab[2] + t*(inkLab[2]-lab[2])
+		*p = capInkAffinityShift(lab, newLab, inkAffinityMaxDeltaE*strength)
+		return true
+	})
+}
