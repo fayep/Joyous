@@ -8,6 +8,7 @@ import "math"
 // grid, and the best few samples are refined by a local pattern search.
 
 type hullSurface struct {
+	ok   bool // distances in scaled Oklab (linear-light hulls)
 	dec  func([3]float64) [3]float64
 	pal  [][3]float64
 	tris [][3]int
@@ -23,7 +24,7 @@ type surfPt struct {
 const surfSteps = 16
 
 func (h *inkHull) buildSurface(pal [][3]float64) *hullSurface {
-	s := &hullSurface{pal: pal, dec: h.dec}
+	s := &hullSurface{pal: pal, dec: h.dec, ok: h.linear}
 	n := len(pal)
 	for i := range n {
 		for j := i + 1; j < n; j++ {
@@ -45,7 +46,7 @@ func (h *inkHull) buildSurface(pal [][3]float64) *hullSurface {
 				for a := 0; a <= surfSteps; a++ {
 					for b := 0; a+b <= surfSteps; b++ {
 						u, v := float64(a)/surfSteps, float64(b)/surfSteps
-						s.pts = append(s.pts, surfPt{s.lab(t, u, v), t, u, v})
+						s.pts = append(s.pts, surfPt{s.dist(s.lab(t, u, v)), t, u, v})
 					}
 				}
 			}
@@ -92,8 +93,9 @@ func (s *hullSurface) nearest(lab [3]float64) [3]float64 {
 }
 
 // nearestW is nearest with the given weights on ΔL² and ΔH².
-func (s *hullSurface) nearestW(lab [3]float64, wL, wH float64) [3]float64 {
+func (s *hullSurface) nearestW(lab0 [3]float64, wL, wH float64) [3]float64 {
 	dist2 := func(a, b [3]float64) float64 { return dist2w(a, b, wL, wH) }
+	lab := s.dist(lab0)
 	const keep = 3
 	var best [keep]int
 	var bd [keep]float64
@@ -113,7 +115,7 @@ func (s *hullSurface) nearestW(lab [3]float64, wL, wH float64) [3]float64 {
 		}
 		bd[j], best[j] = d, i
 	}
-	out, od := lab, math.Inf(1)
+	out, od := lab0, math.Inf(1)
 	for _, bi := range best {
 		if bi < 0 {
 			continue
@@ -129,7 +131,7 @@ func (s *hullSurface) nearestW(lab [3]float64, wL, wH float64) [3]float64 {
 				if nu < 0 || nv < 0 || nu+nv > 1 {
 					continue
 				}
-				if nd := dist2(s.lab(p.tri, nu, nv), lab); nd < d {
+				if nd := dist2(s.dist(s.lab(p.tri, nu, nv)), lab); nd < d {
 					u, v, d, moved = nu, nv, nd, true
 				}
 			}
@@ -145,4 +147,29 @@ func (s *hullSurface) nearestW(lab [3]float64, wL, wH float64) [3]float64 {
 		}
 	}
 	return out
+}
+
+// dist converts LAB to the space surface distances are measured in. Linear-
+// light hulls use Oklab (scaled: L x100, a, b x400, so its chroma spans about
+// what CIELAB's does): CIELAB's hue bends in the blues (sRGB blue sits at
+// 306°, where a panel red + blue mix looks purple), so with red + blue
+// correctly understood as purple, the closest-colour choice turned Snowdon's
+// blue mountains violet. Oklab keeps blue hues perceptually constant.
+func (s *hullSurface) dist(lab [3]float64) [3]float64 {
+	if !s.ok {
+		return lab
+	}
+	return oklabScaled(lab)
+}
+
+func oklabScaled(lab [3]float64) [3]float64 {
+	c := labToLinearRGB(lab)
+	l := math.Cbrt(0.4122214708*c[0] + 0.5363325363*c[1] + 0.0514459929*c[2])
+	m := math.Cbrt(0.2119034982*c[0] + 0.6806995451*c[1] + 0.1073969566*c[2])
+	q := math.Cbrt(0.0883024619*c[0] + 0.2817188376*c[1] + 0.6299787005*c[2])
+	return [3]float64{
+		100 * (0.2104542553*l + 0.7936177850*m - 0.0040720468*q),
+		400 * (1.9779984951*l - 2.4285922050*m + 0.4505937099*q),
+		400 * (0.0259040371*l + 0.7827717662*m - 0.8086757660*q),
+	}
 }
