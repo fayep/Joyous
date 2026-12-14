@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	inkjoySendAckTimeout   = 90 * time.Second
-	inkjoySendRetryDelay   = 45 * time.Second
-	inkjoySendMaxAttempts  = 12
-	inkjoySendMaxAge       = 30 * time.Minute
+	inkjoySendAckTimeout  = 90 * time.Second
+	inkjoySendRetryDelay  = 45 * time.Second
+	inkjoySendMaxAttempts = 12
+	inkjoySendMaxAge      = 30 * time.Minute
 )
 
 // InkJoySendRetry re-publishes play commands when a frame is offline or never acks.
@@ -39,10 +39,10 @@ type inkjoyRetryEntry struct {
 	// calibration is set for a calibration send: retries re-render it,
 	// since there is no library image to rebuild the send from.
 	calibration *protocol.CalibrationImage
-	attempts      int
-	created       time.Time
-	lastAttempt   time.Time
-	ackTimer      *time.Timer
+	attempts    int
+	created     time.Time
+	lastAttempt time.Time
+	ackTimer    *time.Timer
 }
 
 // InkJoyRetryResender re-publishes a pending InkJoy send (bridge mode).
@@ -83,6 +83,22 @@ func (r *InkJoySendRetry) deviceIDForSend(sendID string) string {
 		}
 	}
 	return ""
+}
+
+// sendFinished reports whether a tracked send no longer needs retrying: its
+// delivery is known and no longer pending or downloading. A send the tracker
+// doesn't know is finished on the hub (Register always precedes Track there),
+// but not in the bridge (it has a resender): the hub registers sends in its
+// own tracker, so the bridge's never has them, and treating them as finished
+// dropped every bridge retry silently (a 28.5" play lost while its battery
+// was low on 14 Dec 2026 was never re-sent). The bridge stops on play_ack
+// complete, a newer send to the frame, or the attempt and age limits.
+func (r *InkJoySendRetry) sendFinished(sendID string) bool {
+	d := r.hub.sendDelivery.Get(sendID)
+	if d == nil {
+		return r.resend == nil
+	}
+	return d.Status != sendStatusPending && d.Status != sendStatusDownloading
 }
 
 // Track watches an InkJoy send until play_ack completes or retries are exhausted.
@@ -210,8 +226,7 @@ func (r *InkJoySendRetry) triggerRetry(deviceID string, immediate bool) {
 		r.mu.Unlock()
 		return
 	}
-	d := r.hub.sendDelivery.Get(sendID)
-	if d == nil || (d.Status != sendStatusPending && d.Status != sendStatusDownloading) {
+	if r.sendFinished(sendID) {
 		r.removeLocked(sendID)
 		r.mu.Unlock()
 		return
@@ -287,8 +302,7 @@ func (r *InkJoySendRetry) onAckTimeout(sendID string) {
 		r.mu.Unlock()
 		return
 	}
-	d := r.hub.sendDelivery.Get(sendID)
-	if d == nil || (d.Status != sendStatusPending && d.Status != sendStatusDownloading) {
+	if r.sendFinished(sendID) {
 		r.removeLocked(sendID)
 		r.mu.Unlock()
 		return
@@ -344,12 +358,9 @@ func (r *InkJoySendRetry) doRetry(entry *inkjoyRetryEntry) {
 		r.Clear(entry.sendID)
 		return
 	}
-	if r.hub.sendDelivery != nil {
-		d := r.hub.sendDelivery.Get(entry.sendID)
-		if d == nil || (d.Status != sendStatusPending && d.Status != sendStatusDownloading) {
-			r.Clear(entry.sendID)
-			return
-		}
+	if r.hub.sendDelivery != nil && r.sendFinished(entry.sendID) {
+		r.Clear(entry.sendID)
+		return
 	}
 	err := r.hub.sendInkJoyImage(dev, entry.imageID, entry.overlayToken, entry.sendID, nil, nil)
 	r.mu.Lock()

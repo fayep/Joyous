@@ -140,3 +140,51 @@ func TestInkJoySendRetryBridgeBindNotifiesHub(t *testing.T) {
 		t.Fatalf("phases: %+v", got)
 	}
 }
+
+// In the bridge the send is never registered in its own delivery tracker
+// (the hub registers it), only bound to the play msgid. A frame that never
+// acks, or reconnects, must still get the play again.
+func TestInkJoySendRetryBridgeUnregisteredSendRetries(t *testing.T) {
+	h := buildTestHub(t)
+	retry := NewInkJoySendRetry(h)
+	var resent int
+	retry.SetResender(func(entry *inkjoyRetryEntry) error {
+		resent++
+		return nil
+	})
+	h.sendDelivery.BindInkJoy("hub-send", "msg-1")
+	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+
+	retry.onAckTimeout("hub-send")
+	if resent != 1 {
+		t.Fatalf("ack timeout: resent=%d want 1", resent)
+	}
+	retry.OnDeviceLogin("AABBCCDDEEFF")
+	if resent != 2 {
+		t.Fatalf("login: resent=%d want 2", resent)
+	}
+	retry.OnPlayAck(h.sendDelivery.InkJoyMsgid("hub-send"), inkjoyAckComplete)
+}
+
+// The bridge still gives up after the attempt limit.
+func TestInkJoySendRetryBridgeGivesUp(t *testing.T) {
+	h := buildTestHub(t)
+	retry := NewInkJoySendRetry(h)
+	var resent int
+	retry.SetResender(func(entry *inkjoyRetryEntry) error {
+		resent++
+		// As bridgeDeliverInkJoyImage does on every publish.
+		retry.TrackFromBridge(entry.sendID, entry.deviceID, entry.imageID, "", "http://hub", nil)
+		return nil
+	})
+	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	for range inkjoySendMaxAttempts + 3 {
+		retry.onAckTimeout("hub-send")
+	}
+	if resent != inkjoySendMaxAttempts-1 {
+		t.Fatalf("resent=%d want %d", resent, inkjoySendMaxAttempts-1)
+	}
+	if retry.Attempts("hub-send") != 0 {
+		t.Fatal("expected the send dropped after the attempt limit")
+	}
+}
