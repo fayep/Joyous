@@ -1,0 +1,264 @@
+package main
+
+import (
+	"image"
+	"math"
+	"sync"
+)
+
+// Gamut mapping onto what the panel can actually make.
+//
+// Error diffusion can only reproduce a colour that is an average of its inks:
+// a point inside the convex hull of the ink colours, in the RGB space the
+// dither averages in. Asked for a colour outside that hull, the leftover error
+// has nowhere to go; it builds up and then flips between inks, so smooth
+// gradients break into flat blocks with hard edges (a colour-cube test chart
+// showed it on every panel), and the average drifts (pink skin and lipstick
+// on the 28.5" came out orange-tan or pale, depending on which inks the error
+// settled on).
+//
+// So every out-of-reach colour is moved, before dithering, to the hull's
+// surface along a straight line in LAB towards the panel's grey at the same
+// lightness: hue and lightness are kept as far as the inks allow, only chroma
+// is given up, and neighbouring colours stay neighbours (the mapping is
+// continuous). Colours already in reach are not touched.
+
+// inkHull is the convex hull of a palette's ink colours (0-255 RGB), as
+// half-spaces n·x <= d.
+type inkHull struct {
+	n            [][3]float64
+	d            []float64
+	black, white [3]float64 // ink RGB (0-255)
+	blackL       float64
+	whiteL       float64
+	lut          *gamutLUT
+	tableOnce    sync.Once
+	table        [][3]float32 // see buildMapTable
+}
+
+var inkHullCache sync.Map // [8][3]float64 -> *inkHull
+
+func inkHullFor(pal [][3]float64) *inkHull {
+	var key [8][3]float64
+	copy(key[:], pal)
+	if v, ok := inkHullCache.Load(key); ok {
+		return v.(*inkHull)
+	}
+	v, _ := inkHullCache.LoadOrStore(key, buildInkHull(pal))
+	return v.(*inkHull)
+}
+
+// buildInkHull finds the hull's faces by brute force (a palette has at most
+// eight inks): a triple of inks is a face when every other ink lies on one
+// side of its plane.
+func buildInkHull(pal [][3]float64) *inkHull {
+	h := &inkHull{
+		lut:    gamutLUTFor(pal),
+		black:  pal[0],
+		white:  pal[1],
+		blackL: srgbToLAB(unitRGB(pal[0]))[0],
+		whiteL: srgbToLAB(unitRGB(pal[1]))[0],
+	}
+	const eps = 1e-6
+	n := len(pal)
+	for i := range n {
+		for j := i + 1; j < n; j++ {
+			for k := j + 1; k < n; k++ {
+				u := sub3(pal[j], pal[i])
+				v := sub3(pal[k], pal[i])
+				nrm := cross3(u, v)
+				l := math.Sqrt(dot3(nrm, nrm))
+				if l < eps {
+					continue // collinear
+				}
+				nrm = [3]float64{nrm[0] / l, nrm[1] / l, nrm[2] / l}
+				d := dot3(nrm, pal[i])
+				pos, neg := false, false
+				for m := range n {
+					s := dot3(nrm, pal[m]) - d
+					if s > 1e-4 {
+						pos = true
+					} else if s < -1e-4 {
+						neg = true
+					}
+				}
+				switch {
+				case pos && neg:
+					continue // not a face
+				case pos: // others above: flip so inside is n·x <= d
+					nrm = [3]float64{-nrm[0], -nrm[1], -nrm[2]}
+					d = -d
+				}
+				h.n = append(h.n, nrm)
+				h.d = append(h.d, d)
+			}
+		}
+	}
+	return h
+}
+
+// contains reports whether rgb (0-255, may be outside that range) is inside
+// the hull, within tol.
+func (h *inkHull) contains(rgb [3]float64, tol float64) bool {
+	for f, nrm := range h.n {
+		if dot3(nrm, rgb) > h.d[f]+tol {
+			return false
+		}
+	}
+	return true
+}
+
+// labTo255 converts LAB to unclipped sRGB-encoded 0-255 (the dither's space).
+func labTo255(lab [3]float64) [3]float64 {
+	lin := labToLinearRGB(lab)
+	var out [3]float64
+	for k, v := range lin {
+		a := math.Abs(v)
+		var e float64
+		if a <= 0.0031308 {
+			e = 12.92 * a
+		} else {
+			e = 1.055*math.Pow(a, 1/2.4) - 0.055
+		}
+		out[k] = math.Copysign(e, v) * 255
+	}
+	return out
+}
+
+const (
+	gamutMapTol   = 0.5  // RGB units: inside within this counts as reachable
+	gamutMapSteps = 20   // bisection steps along the line to the anchor
+	gamutMapCuspC = 20.0 // C* (from the panel's grey) by which the anchor is the cusp
+)
+
+// panelGrey is the panel's own grey at lightness L: the mix of its black and
+// white inks (a point on the RGB segment between them, so always reachable)
+// with that L*, clamped to the segment's ends.
+func (h *inkHull) panelGrey(L float64) [3]float64 {
+	lo, hi := 0.0, 1.0
+	for range 24 {
+		mid := (lo + hi) / 2
+		if srgbToLAB(unitRGB(lerp3(h.black, h.white, mid)))[0] < L {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return srgbToLAB(unitRGB(lerp3(h.black, h.white, (lo+hi)/2)))
+}
+
+// mapIntoInkHull moves lab onto the hull's surface along the line to the
+// panel's grey at the same lightness, if it is outside; ok is false if it was
+// already inside. The panel's grey (not true neutral, which a slightly tinted
+// white ink may not reach) keeps the anchor inside, so the mapping is
+// continuous.
+func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
+	if h.contains(labTo255(lab), gamutMapTol) {
+		return lab, false
+	}
+	// Towards the panel's grey at the hue's cusp, the lightness where the
+	// panel makes that hue most saturated (dark for red, near white for
+	// yellow), so a colourful out-of-reach colour gives up as little colour
+	// as the inks allow, trading some lightness instead. A near-neutral one
+	// keeps its lightness: a bright grey becomes white ink, a dark one black.
+	// The blend by chroma keeps the mapping continuous.
+	c, hb, _, _ := h.lut.polar(lab)
+	w := smoothstep01(c / gamutMapCuspC)
+	anchor := h.panelGrey(lab[0] + w*(h.lut.cusp[hb]-lab[0]))
+	lo, hi := 0.0, 1.0 // fraction of the way from anchor to lab
+	for range gamutMapSteps {
+		mid := (lo + hi) / 2
+		p := lerp3(anchor, lab, mid)
+		if h.contains(labTo255(p), gamutMapTol) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lerp3(anchor, lab, lo), true
+}
+
+// The mapping depends only on the palette, so it is tabulated once per
+// palette on a LAB grid (mapped colour per node; identity inside the hull)
+// and interpolated trilinearly for out-of-reach pixels; the per-pixel cost is
+// the inside test and a table lookup.
+const (
+	gmLStep  = 2.0
+	gmABStep = 4.0
+	gmNL     = 51 // L* 0..100
+	gmNAB    = 65 // a*, b* -128..128
+)
+
+func (h *inkHull) buildMapTable() {
+	h.table = make([][3]float32, gmNL*gmNAB*gmNAB)
+	parallelRows(gmNL, func(l0, l1 int) {
+		for li := l0; li < l1; li++ {
+			for ai := range gmNAB {
+				for bi := range gmNAB {
+					lab := [3]float64{float64(li) * gmLStep, float64(ai)*gmABStep - 128, float64(bi)*gmABStep - 128}
+					out, _ := h.mapIntoInkHull(lab)
+					h.table[(li*gmNAB+ai)*gmNAB+bi] = [3]float32{float32(out[0]), float32(out[1]), float32(out[2])}
+				}
+			}
+		}
+	})
+}
+
+// mapped returns the tabulated mapping of lab (trilinear).
+func (h *inkHull) mapped(lab [3]float64) [3]float64 {
+	fl := math.Max(0, math.Min(gmNL-1.001, lab[0]/gmLStep))
+	fa := math.Max(0, math.Min(gmNAB-1.001, (lab[1]+128)/gmABStep))
+	fb := math.Max(0, math.Min(gmNAB-1.001, (lab[2]+128)/gmABStep))
+	l0, a0, b0 := int(fl), int(fa), int(fb)
+	tl, ta, tb := fl-float64(l0), fa-float64(a0), fb-float64(b0)
+	var out [3]float64
+	for dl := range 2 {
+		wl := 1 - tl
+		if dl == 1 {
+			wl = tl
+		}
+		for da := range 2 {
+			wa := 1 - ta
+			if da == 1 {
+				wa = ta
+			}
+			for db := range 2 {
+				wb := 1 - tb
+				if db == 1 {
+					wb = tb
+				}
+				v := h.table[((l0+dl)*gmNAB+a0+da)*gmNAB+b0+db]
+				w := wl * wa * wb
+				out[0] += w * float64(v[0])
+				out[1] += w * float64(v[1])
+				out[2] += w * float64(v[2])
+			}
+		}
+	}
+	return out
+}
+
+// applyGamutMap maps every out-of-reach pixel onto the palette's hull.
+func applyGamutMap(img image.Image, pal [][3]float64) image.Image {
+	if len(pal) < 4 || len(pal) > 8 {
+		return img
+	}
+	h := inkHullFor(pal)
+	h.tableOnce.Do(h.buildMapTable)
+	return labMap(img, func(_, _ int, lab *[3]float64) bool {
+		if h.contains(labTo255(*lab), gamutMapTol) {
+			return false
+		}
+		*lab = h.mapped(*lab)
+		return true
+	})
+}
+
+func sub3(a, b [3]float64) [3]float64 { return [3]float64{a[0] - b[0], a[1] - b[1], a[2] - b[2]} }
+func dot3(a, b [3]float64) float64    { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
+func cross3(a, b [3]float64) [3]float64 {
+	return [3]float64{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
+}
+func lerp3(a, b [3]float64, t float64) [3]float64 {
+	return [3]float64{a[0] + t*(b[0]-a[0]), a[1] + t*(b[1]-a[1]), a[2] + t*(b[2]-a[2])}
+}

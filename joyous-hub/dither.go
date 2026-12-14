@@ -1329,7 +1329,9 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
+		// The exact map replaces the approximate gamut compression (which
+		// could itself land just outside the panel's reach).
+		src = applyGamutMap(src, displayPalette)
 	}
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
