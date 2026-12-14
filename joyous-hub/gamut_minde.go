@@ -1,0 +1,139 @@
+package main
+
+import "math"
+
+// Minimum-ΔE gamut mapping: an out-of-reach colour becomes the closest colour
+// (CIE76 ΔE, LAB distance) the inks can mix. The hull's surface is made of
+// mixes of three inks, so it is sampled per ink triple on a coarse barycentric
+// grid, and the best few samples are refined by a local pattern search.
+
+type hullSurface struct {
+	pal  [][3]float64
+	tris [][3]int
+	pts  []surfPt
+}
+
+type surfPt struct {
+	lab  [3]float64
+	tri  int
+	u, v float64 // barycentric weights of the triangle's first two inks
+}
+
+const surfSteps = 16
+
+func (h *inkHull) buildSurface(pal [][3]float64) *hullSurface {
+	s := &hullSurface{pal: pal}
+	n := len(pal)
+	for i := range n {
+		for j := i + 1; j < n; j++ {
+			for k := j + 1; k < n; k++ {
+				// On the surface: the triple's centroid lies on a face plane.
+				c := [3]float64{(pal[i][0] + pal[j][0] + pal[k][0]) / 3, (pal[i][1] + pal[j][1] + pal[k][1]) / 3, (pal[i][2] + pal[j][2] + pal[k][2]) / 3}
+				on := false
+				for f, nrm := range h.n {
+					if math.Abs(dot3(nrm, c)-h.d[f]) < 1e-3 {
+						on = true
+						break
+					}
+				}
+				if !on {
+					continue
+				}
+				t := len(s.tris)
+				s.tris = append(s.tris, [3]int{i, j, k})
+				for a := 0; a <= surfSteps; a++ {
+					for b := 0; a+b <= surfSteps; b++ {
+						u, v := float64(a)/surfSteps, float64(b)/surfSteps
+						s.pts = append(s.pts, surfPt{s.lab(t, u, v), t, u, v})
+					}
+				}
+			}
+		}
+	}
+	return s
+}
+
+func (s *hullSurface) rgb(t int, u, v float64) [3]float64 {
+	tr := s.tris[t]
+	w := 1 - u - v
+	var o [3]float64
+	for k := range 3 {
+		o[k] = u*s.pal[tr[0]][k] + v*s.pal[tr[1]][k] + w*s.pal[tr[2]][k]
+	}
+	return o
+}
+
+func (s *hullSurface) lab(t int, u, v float64) [3]float64 {
+	return srgbToLAB(unitRGB(s.rgb(t, u, v)))
+}
+
+// Weights on ΔL² and ΔH² against ΔC². Plain ΔE (1, 1) took chroma at the
+// expense of lightness: a pink ball (L*48) became dark red (L*32). Lightness
+// at 9 keeps it within ~3 L* and lands pink on the panel's red + white mix
+// (hue 32°, C* 14) instead of a grey at its own hue (C* 6); hue at 2 stops
+// out-of-reach magenta turning red.
+const minDEwL, minDEwH = 9.0, 2.0
+
+func dist2(a, b [3]float64) float64 {
+	dL := a[0] - b[0]
+	ca, cb := math.Hypot(a[1], a[2]), math.Hypot(b[1], b[2])
+	dC := ca - cb
+	dab2 := (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])
+	dH2 := max(0, dab2-dC*dC)
+	return minDEwL*dL*dL + dC*dC + minDEwH*dH2
+}
+
+// nearest returns the reachable colour closest to lab.
+func (s *hullSurface) nearest(lab [3]float64) [3]float64 {
+	const keep = 3
+	var best [keep]int
+	var bd [keep]float64
+	for i := range bd {
+		bd[i] = math.Inf(1)
+		best[i] = -1
+	}
+	for i, p := range s.pts {
+		d := dist2(p.lab, lab)
+		if d >= bd[keep-1] {
+			continue
+		}
+		j := keep - 1
+		for j > 0 && bd[j-1] > d {
+			bd[j], best[j] = bd[j-1], best[j-1]
+			j--
+		}
+		bd[j], best[j] = d, i
+	}
+	out, od := lab, math.Inf(1)
+	for _, bi := range best {
+		if bi < 0 {
+			continue
+		}
+		p := s.pts[bi]
+		u, v, d := p.u, p.v, bd[0]
+		d = dist2(p.lab, lab)
+		step := 1.0 / surfSteps
+		for range 24 {
+			moved := false
+			for _, m := range [6][2]float64{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, -1}, {-1, 1}} {
+				nu, nv := u+m[0]*step, v+m[1]*step
+				if nu < 0 || nv < 0 || nu+nv > 1 {
+					continue
+				}
+				if nd := dist2(s.lab(p.tri, nu, nv), lab); nd < d {
+					u, v, d, moved = nu, nv, nd, true
+				}
+			}
+			if !moved {
+				step /= 2
+				if step < 1e-4 {
+					break
+				}
+			}
+		}
+		if d < od {
+			od, out = d, s.lab(p.tri, u, v)
+		}
+	}
+	return out
+}

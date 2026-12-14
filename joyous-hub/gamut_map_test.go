@@ -47,3 +47,20 @@ func TestInkQuadsUseTheBlendsInks(t *testing.T) {
 		t.Fatalf("violet's ink set %08b lacks red or blue", m)
 	}
 }
+
+// A pink beyond the panel's reach becomes a red + white pink: reachable, its
+// lightness roughly kept, warmer but still pink-red, and with more chroma than
+// a grey at its own hue.
+func TestGamutMapPinkBecomesRedPlusWhite(t *testing.T) {
+	h := inkHullFor(testInks28)
+	h.tableOnce.Do(h.buildMapTable)
+	pink := [3]float64{48, 49, 2}
+	out := h.mapped(pink)
+	if !h.contains(labTo255(out), gamutMapTol+1) {
+		t.Fatalf("mapped %v not reachable", out)
+	}
+	hue := math.Atan2(out[2], out[1]) * 180 / math.Pi
+	if math.Abs(out[0]-pink[0]) > 5 || hue < 0 || hue > 45 || math.Hypot(out[1], out[2]) < 10 {
+		t.Fatalf("pink %v -> %v (hue %.0f°)", pink, out, hue)
+	}
+}

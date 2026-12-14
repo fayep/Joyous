@@ -1340,7 +1340,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		if pipe.TempNoGamutMap {
 			src = applyGamutCompression(src, displayPalette, pipe.PeopleLikely)
 		} else {
-			src = applyGamutMap(src, displayPalette)
+			src = applyGamutMap(src, displayPalette, pipe.TempHueMap)
 		}
 	}
 	if opts.PreDither && !flatRGB {

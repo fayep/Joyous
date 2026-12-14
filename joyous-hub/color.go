@@ -26,6 +26,7 @@ type ColorPipeline struct {
 	TempNoGamutMap         bool         // TEMP A/B: "[-map]" or "[no gamut map]" in the image name
 	TempNoQuads            bool         // TEMP A/B: "[-quads]"
 	TempNoMix              bool         // TEMP A/B: "[-mix]"
+	TempHueMap             bool         // TEMP A/B: "[hue map]"
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

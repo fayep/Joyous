@@ -17,11 +17,13 @@ import (
 // on the 28.5" came out orange-tan or pale, depending on which inks the error
 // settled on).
 //
-// So every out-of-reach colour is moved, before dithering, to the hull's
-// surface along a straight line in LAB towards the panel's grey at the same
-// lightness: hue and lightness are kept as far as the inks allow, only chroma
-// is given up, and neighbouring colours stay neighbours (the mapping is
-// continuous). Colours already in reach are not touched.
+// So every out-of-reach colour is replaced, before dithering, by the closest
+// colour the inks can mix (gamut_minde.go: LAB distance with lightness
+// weighted most, so a too-vivid pink becomes the panel's red + white pink, not
+// dark red). Colours already in reach are not touched. The older map, along a
+// line towards neutral at constant hue (mapIntoInkHull), kept hue exactly but
+// left colours the panel has no ink near (pink, magenta, bright green) almost
+// grey; it remains for A/B ("[hue map]").
 
 // inkHull is the convex hull of a palette's ink colours (0-255 RGB), as
 // half-spaces n·x <= d.
@@ -34,6 +36,10 @@ type inkHull struct {
 	lut          *gamutLUT
 	tableOnce    sync.Once
 	table        [][3]float32 // see buildMapTable
+	hueOnce      sync.Once
+	hueTable     [][3]float32 // TEMP A/B
+	surf         *hullSurface
+	pal          [][3]float64
 }
 
 var inkHullCache sync.Map // [8][3]float64 -> *inkHull
@@ -54,6 +60,7 @@ func inkHullFor(pal [][3]float64) *inkHull {
 func buildInkHull(pal [][3]float64) *inkHull {
 	h := &inkHull{
 		lut:    gamutLUTFor(pal),
+		pal:    pal,
 		black:  pal[0],
 		white:  pal[1],
 		blackL: srgbToLAB(unitRGB(pal[0]))[0],
@@ -154,11 +161,37 @@ func (h *inkHull) panelGrey(L float64) [3]float64 {
 	return srgbToLAB(unitRGB(lerp3(h.black, h.white, (lo+hi)/2)))
 }
 
+// neutralAnchor is the reachable colour nearest true neutral at lightness L:
+// true neutral itself where the inks can make it, so a colour moved towards it
+// keeps its hue exactly and gives up only chroma. Below that (the 28.5"'s
+// black ink is a dark blue, C* 18, so it has no true neutral under L* 23), it
+// is the first reachable point on the way from true neutral to the panel's
+// grey, which is always reachable; the result is continuous in L.
+//
+// Anchoring at the panel's grey everywhere turned out-of-reach colours blue:
+// the lounge's grey is b* -8 at L* 30, the 28.5"'s -12, and the straight line
+// towards it carried pink balls to hue 294° and Mum's lipstick to 332°.
+func (h *inkHull) neutralAnchor(L float64) [3]float64 {
+	n := [3]float64{L, 0, 0}
+	if h.contains(labTo255(n), gamutMapTol) {
+		return n
+	}
+	g := h.panelGrey(L)
+	lo, hi := 0.0, 1.0 // fraction of the way from n to g
+	for range gamutMapSteps {
+		mid := (lo + hi) / 2
+		if h.contains(labTo255(lerp3(n, g, mid)), gamutMapTol) {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return lerp3(n, g, hi)
+}
+
 // mapIntoInkHull moves lab onto the hull's surface along the line to the
-// panel's grey at the same lightness, if it is outside; ok is false if it was
-// already inside. The panel's grey (not true neutral, which a slightly tinted
-// white ink may not reach) keeps the anchor inside, so the mapping is
-// continuous.
+// reachable colour nearest neutral (neutralAnchor), if it is outside; ok is
+// false if it was already inside.
 func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
 	if h.contains(labTo255(lab), gamutMapTol) {
 		return lab, false
@@ -173,7 +206,7 @@ func (h *inkHull) mapIntoInkHull(lab [3]float64) (out [3]float64, ok bool) {
 	w := smoothstep01(c / gamutMapCuspC)
 	shift := w * (h.lut.cusp[hb] - lab[0])
 	shift = math.Max(-gamutMapMaxDL, math.Min(gamutMapMaxDL, shift))
-	anchor := h.panelGrey(lab[0] + shift)
+	anchor := h.neutralAnchor(lab[0] + shift)
 	lo, hi := 0.0, 1.0 // fraction of the way from anchor to lab
 	for range gamutMapSteps {
 		mid := (lo + hi) / 2
@@ -198,23 +231,42 @@ const (
 	gmNAB    = 65 // a*, b* -128..128
 )
 
-func (h *inkHull) buildMapTable() {
-	h.table = make([][3]float32, gmNL*gmNAB*gmNAB)
+func (h *inkHull) buildMapTable() { h.table = h.buildTable(true) }
+
+// buildHueTable is the hue-preserving line map (TEMP A/B: "[hue map]").
+func (h *inkHull) buildHueTable() { h.hueTable = h.buildTable(false) }
+
+func (h *inkHull) buildTable(minDE bool) [][3]float32 {
+	table := make([][3]float32, gmNL*gmNAB*gmNAB)
+	if minDE {
+		h.surf = h.buildSurface(h.pal)
+	}
 	parallelRows(gmNL, func(l0, l1 int) {
 		for li := l0; li < l1; li++ {
 			for ai := range gmNAB {
 				for bi := range gmNAB {
 					lab := [3]float64{float64(li) * gmLStep, float64(ai)*gmABStep - 128, float64(bi)*gmABStep - 128}
-					out, _ := h.mapIntoInkHull(lab)
-					h.table[(li*gmNAB+ai)*gmNAB+bi] = [3]float32{float32(out[0]), float32(out[1]), float32(out[2])}
+					var out [3]float64
+					if minDE {
+						out = lab
+						if !h.contains(labTo255(lab), gamutMapTol) {
+							out = h.surf.nearest(lab)
+						}
+					} else {
+						out, _ = h.mapIntoInkHull(lab)
+					}
+					table[(li*gmNAB+ai)*gmNAB+bi] = [3]float32{float32(out[0]), float32(out[1]), float32(out[2])}
 				}
 			}
 		}
 	})
+	return table
 }
 
 // mapped returns the tabulated mapping of lab (trilinear).
-func (h *inkHull) mapped(lab [3]float64) [3]float64 {
+func (h *inkHull) mapped(lab [3]float64) [3]float64 { return mappedIn(h.table, lab) }
+
+func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 	fl := math.Max(0, math.Min(gmNL-1.001, lab[0]/gmLStep))
 	fa := math.Max(0, math.Min(gmNAB-1.001, (lab[1]+128)/gmABStep))
 	fb := math.Max(0, math.Min(gmNAB-1.001, (lab[2]+128)/gmABStep))
@@ -236,7 +288,7 @@ func (h *inkHull) mapped(lab [3]float64) [3]float64 {
 				if db == 1 {
 					wb = tb
 				}
-				v := h.table[((l0+dl)*gmNAB+a0+da)*gmNAB+b0+db]
+				v := table[((l0+dl)*gmNAB+a0+da)*gmNAB+b0+db]
 				w := wl * wa * wb
 				out[0] += w * float64(v[0])
 				out[1] += w * float64(v[1])
@@ -248,17 +300,22 @@ func (h *inkHull) mapped(lab [3]float64) [3]float64 {
 }
 
 // applyGamutMap maps every out-of-reach pixel onto the palette's hull.
-func applyGamutMap(img image.Image, pal [][3]float64) image.Image {
+func applyGamutMap(img image.Image, pal [][3]float64, tempHue bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
 	}
 	h := inkHullFor(pal)
 	h.tableOnce.Do(h.buildMapTable)
+	table := h.table
+	if tempHue {
+		h.hueOnce.Do(h.buildHueTable)
+		table = h.hueTable
+	}
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		if h.contains(labTo255(*lab), gamutMapTol) {
 			return false
 		}
-		*lab = h.mapped(*lab)
+		*lab = mappedIn(table, *lab)
 		return true
 	})
 }
