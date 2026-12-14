@@ -26,7 +26,6 @@ type ColorPipeline struct {
 	// PanelNeutral is how far colour photos are moved onto the panel's own
 	// grey axis (adaptToPanelNeutral), 0..1; set per panel by the renderer.
 	PanelNeutral           float64
-	TempNeutral            float64 // TEMP A/B: 1 + forced PanelNeutral (0 = none)
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool

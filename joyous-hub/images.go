@@ -94,18 +94,10 @@ func NewImageStoreE(dir string) (*ImageStore, error) {
 
 func (s *ImageStore) colorPipeline() ColorPipeline { return standardColorPipeline() }
 
-var tempNeutralRe = regexp.MustCompile(`\[neutral ([0-9.]+)\]`)
-
 func (s *ImageStore) colorPipelineForMeta(meta ImageMeta) ColorPipeline {
 	pipe := s.colorPipeline()
 	if meta.ChromaBoost != nil {
 		pipe.LABChromaEnabled = *meta.ChromaBoost
-	}
-	// TEMP A/B (not for merge): "[neutral 1]" forces the 28.5"'s PanelNeutral.
-	if m := tempNeutralRe.FindStringSubmatch(meta.Name); m != nil {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
-			pipe.TempNeutral = v + 1
-		}
 	}
 	return pipelineForPeople(pipe, meta.PeopleLikely)
 }
