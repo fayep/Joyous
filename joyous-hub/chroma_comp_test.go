@@ -11,8 +11,8 @@ import (
 // reduce chroma.
 func TestChromaGainsFollowPanelLoss(t *testing.T) {
 	lounge := [][3]float64{{30, 33, 50}, {151, 165, 163}, {166, 156, 26}, {108, 34, 27}, {0, 84, 132}, {52, 97, 87}}
-	g := chromaGainsFor(lounge)
-	if g != chromaGainsFor(lounge) {
+	g := chromaGainsFor(lounge, false)
+	if g != chromaGainsFor(lounge, false) {
 		t.Fatal("gains should be cached per palette")
 	}
 	for i, k := range g {
@@ -31,7 +31,7 @@ func TestChromaGainsFollowPanelLoss(t *testing.T) {
 func TestChromaCompensationStopsAtPanelReach(t *testing.T) {
 	lounge := [][3]float64{{30, 33, 50}, {151, 165, 163}, {166, 156, 26}, {108, 34, 27}, {0, 84, 132}, {52, 97, 87}}
 	pipe := standardColorPipeline()
-	pipe.chromaGains = chromaGainsFor(lounge)
+	pipe.chromaGains = chromaGainsFor(lounge, false)
 	pipe.chromaCap = gamutLUTFor(lounge)
 	g := pipe.chromaCap
 	// a mid denim blue, in reach before the boost

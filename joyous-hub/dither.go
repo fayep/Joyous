@@ -1291,7 +1291,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		img = li
 		isPhoto = true
 		if pipe.ChromaCompensation && !mono {
-			pipe.chromaGains = chromaGainsFor(displayPalette)
+			pipe.chromaGains = chromaGainsFor(displayPalette, pipe.TempLinear)
 			pipe.chromaCap = gamutLUTFor(displayPalette)
 		}
 	}

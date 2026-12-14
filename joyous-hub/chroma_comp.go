@@ -50,17 +50,23 @@ var chromaGainsCache sync.Map // [8][3]float64 palette -> *chromaGains
 
 // chromaGainsFor returns the (cached) per-hue gains for a palette of up to 8
 // inks.
-func chromaGainsFor(pal [][3]float64) *chromaGains {
-	var key [8][3]float64
+func chromaGainsFor(pal [][3]float64, linear bool) *chromaGains {
+	var key [9][3]float64
 	copy(key[:], pal)
+	if linear {
+		key[8][0] = 1
+	}
 	if v, ok := chromaGainsCache.Load(key); ok {
 		return v.(*chromaGains)
 	}
-	v, _ := chromaGainsCache.LoadOrStore(key, measureChromaGains(pal))
+	v, _ := chromaGainsCache.LoadOrStore(key, measureChromaGains(pal, linear))
 	return v.(*chromaGains)
 }
 
-func measureChromaGains(pal [][3]float64) *chromaGains {
+// measureChromaGains: with linear (TEMP A/B "[linear]") the chart is
+// dithered in linear light and viewed as the eye sees side-by-side dots,
+// blurred in linear light.
+func measureChromaGains(pal [][3]float64, linear bool) *chromaGains {
 	const ps = chromaChartPx
 	rows := len(chromaChartC) * len(chromaChartL)
 	w, h := chromaGainHues*ps, (rows+2)*ps
@@ -95,8 +101,12 @@ func measureChromaGains(pal [][3]float64) *chromaGains {
 	pipe := standardColorPipeline()
 	pipe.ChromaCompensation = false
 	pipe.AutoWhiteBalance = false
+	pipe.TempLinear = linear
 	out := RenderIndicesToRGB(StuckiTwoPalette(chart, pal, pipe, false, stuckiOptionsPhoto(pipe)), pal)
 	seen := blurredLab(out, 4) // viewing distance
+	if linear {
+		seen = blurredLabLinear(out, 4)
+	}
 
 	var kept, n [chromaGainHues]float64
 	for _, p := range patches {
@@ -143,6 +153,34 @@ func blurredLab(img image.Image, sigma float64) [][3]float64 {
 	out := make([][3]float64, w*h)
 	for i := range out {
 		out[i] = srgbToLAB([3]float64{float64(pl[0][i]) / 255, float64(pl[1][i]) / 255, float64(pl[2][i]) / 255})
+	}
+	return out
+}
+
+// blurredLabLinear is img's LAB after a Gaussian blur in linear light: how
+// side-by-side dots average at viewing distance.
+func blurredLabLinear(img image.Image, sigma float64) [][3]float64 {
+	rgba := asRGBA(img)
+	b := rgba.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var pl [3][]float32
+	for c := range pl {
+		pl[c] = make([]float32, w*h)
+	}
+	for y := range h {
+		row := rgba.Pix[rgba.PixOffset(b.Min.X, b.Min.Y+y):]
+		for x := range w {
+			for c := range 3 {
+				pl[c][y*w+x] = float32(lin255(float64(row[4*x+c])) / 255)
+			}
+		}
+	}
+	for c := range pl {
+		pl[c] = gaussianBlurPlane(pl[c], w, h, sigma)
+	}
+	out := make([][3]float64, w*h)
+	for i := range out {
+		out[i] = linearRGBToLab([3]float64{float64(pl[0][i]), float64(pl[1][i]), float64(pl[2][i])})
 	}
 	return out
 }
