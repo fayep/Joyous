@@ -1357,6 +1357,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		// so the indices mean the same in the full palette.
 		return StuckiDither(src, displayPalette[:2], opts)
 	}
+	if pipe.TempBluePlus && len(displayPalette) >= 5 {
+		// TEMP A/B: only the dither sees the stronger blue; the gamut map
+		// still aims at the measured ink.
+		displayPalette = bluePlusPalette(displayPalette)
+	}
 	return StuckiDither(src, displayPalette, opts)
 }
 
