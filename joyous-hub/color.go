@@ -12,8 +12,17 @@ type PaletteRGB [3]int
 // ColorPipeline is the palette + LAB settings used when encoding. Renders use
 // standardColorPipeline; the fields stay so tests and experiments can vary them.
 type ColorPipeline struct {
-	LABChromaEnabled       bool
-	LABChromaStrength      float64
+	// LABChromaEnabled is the per-image "vivid" boost (ImageMeta.ChromaBoost):
+	// a flat 1 + 0.3*LABChromaStrength on top of ChromaCompensation.
+	LABChromaEnabled  bool
+	LABChromaStrength float64
+	// ChromaCompensation boosts each hue by what the panel loses there
+	// (chroma_comp.go); AutoWhiteBalance removes cool casts (whitebalance.go).
+	// Both apply to photos only.
+	ChromaCompensation     bool
+	AutoWhiteBalance       bool
+	chromaGains            *chromaGains // set by StuckiTwoPalette for the display palette
+	chromaCap              *gamutLUT    // the panel's reach: compensation stops there
 	LABHighlightEnabled    bool
 	LABHighlightStrength   float64
 	LABShadowEnabled       bool
@@ -30,8 +39,6 @@ type ColorPipeline struct {
 	PortraitStrength          float64
 	LABInkAffinityEnabled     bool
 	LABInkAffinityStrength    float64
-	LABInkAffinityMixEnabled  bool
-	LABInkAffinityMixStrength float64
 	LABInkAffinityRayEnabled  bool
 	LABInkAffinityRayStrength float64
 	SharpenEnabled            bool
@@ -43,16 +50,16 @@ type ColorPipeline struct {
 }
 
 // standardColorPipeline is the render pipeline every frame uses: sharpening,
-// the dynamic-range fit and the mix and ray ink affinities, dithered against
+// the dynamic-range fit and the ray ink affinity, dithered against
 // the calibrated palettes. Per-device palettes (Device.ColorOverride) and the
 // per-image chroma boost (ImageMeta.ChromaBoost) are applied on top.
 func standardColorPipeline() ColorPipeline {
 	return ColorPipeline{
-		LABChromaStrength:         1.0,
+		LABChromaStrength:         0.5,
+		ChromaCompensation:        true,
+		AutoWhiteBalance:          true,
 		LABDynamicRangeEnabled:    true,
 		LABDynamicRangeStops:      3.5,
-		LABInkAffinityMixEnabled:  true,
-		LABInkAffinityMixStrength: 1.0,
 		LABInkAffinityRayEnabled:  true,
 		LABInkAffinityRayStrength: 1.0,
 		SharpenEnabled:            true,
@@ -119,7 +126,7 @@ func paletteSliceToJSON(p [][3]float64) []PaletteRGB {
 }
 
 func shouldApplyLABProcessing(pipe ColorPipeline, img image.Image, flatRGB bool, dynamicRange bool) bool {
-	if flatRGB || (!pipe.LABChromaEnabled && !pipe.LABHighlightEnabled && !pipe.LABShadowEnabled && !dynamicRange) {
+	if flatRGB || (!pipe.LABChromaEnabled && pipe.chromaGains == nil && !pipe.LABHighlightEnabled && !pipe.LABShadowEnabled && !dynamicRange) {
 		return false
 	}
 	return moreColorsThan(img, 6)

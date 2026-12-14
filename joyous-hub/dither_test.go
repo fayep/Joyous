@@ -535,7 +535,7 @@ func TestNearestColorThresholdModCanDiffer(t *testing.T) {
 	flipped := 0
 	for y := 0; y < 32; y++ {
 		for x := 0; x < 32; x++ {
-			if nearestColorThresholdModPeach(rgb, rgb, peachW(rgb), PaletteInkJoyDisplay[:], x, y, stuckiThresholdModStrength) != base {
+			if nearestColorThresholdModPeach(rgb, rgb, peachW(rgb), PaletteInkJoyDisplay[:], nil, nil, x, y, stuckiThresholdModStrength) != base {
 				flipped++
 			}
 		}
@@ -581,6 +581,10 @@ func bytesEqualGrid(a, b [][]byte) bool {
 	return true
 }
 
+// A bright stripe on a dark ground stays crisp. The stripe (230) is brighter
+// than the white ink, so it goes through the gamut map first, as in
+// StuckiTwoPalette: unmapped, its shortfall (counted in linear light) has
+// nowhere to go and spills beside it.
 func TestStuckiPreservesLuminanceStep(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 32, 16))
 	for y := 0; y < 16; y++ {
@@ -592,7 +596,8 @@ func TestStuckiPreservesLuminanceStep(t *testing.T) {
 			img.Set(x, y, color.RGBA{v, v, v, 255})
 		}
 	}
-	indices := StuckiDither(img, PaletteSamsungDisplay[:], stuckiOptions{
+	mapped := applyGamutMap(img, PaletteSamsungDisplay[:])
+	indices := StuckiDither(mapped, PaletteSamsungDisplay[:], stuckiOptions{
 		Serpentine: true, EdgePreserve: stuckiEdgePreserve, PreDither: true,
 	})
 	darkIdx := nearestColor([3]float64{35, 35, 35}, PaletteSamsungDisplay[:])

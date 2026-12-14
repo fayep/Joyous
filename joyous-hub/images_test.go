@@ -392,17 +392,20 @@ func TestServeBinAppliesCrop(t *testing.T) {
 		t.Fatalf("bin size %d want %d", len(bin), frameW*frameH*2)
 	}
 	// This asserts the CROP took effect (the light right-half was selected),
-	// not the exact dither output: error diffusion legitimately mixes some
-	// darker inks into a flat light-grey, so white should merely dominate.
-	white, total := 0, 0
+	// not the exact dither output: a neutral light grey is warmer than the
+	// panel's white ink, so the dither legitimately mixes in a few other inks;
+	// white should still dominate, and black (the left half) be nearly absent.
+	counts := map[byte]int{}
+	total := 0
 	for i := 0; i < len(bin); i += 2 {
 		total++
-		if bin[i] == 0x02 {
-			white++
-		}
+		counts[bin[i]]++
 	}
-	if frac := float64(white) / float64(total); frac < 0.75 {
+	if frac := float64(counts[0x02]) / float64(total); frac < 0.6 {
 		t.Errorf("expected white (0x02) to dominate the cropped light half, got %.1f%%", frac*100)
+	}
+	if frac := float64(counts[0x00]) / float64(total); frac > 0.05 {
+		t.Errorf("black (0x00) in the cropped light half: %.1f%%", frac*100)
 	}
 }
 

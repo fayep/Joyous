@@ -8,6 +8,10 @@ import "image"
 // white is slightly blue (b*≈-6) and its yellow nearly as light (L*73 vs 75),
 // so DR-fitted highlights, which land at white's L*, picked up yellow dots for
 // free and neutral clouds rendered as pale goldenrod patches.
+//
+// Since Dec 2026 only black-and-white photos use it (their silver/blue look):
+// for colour photos the eye does not adapt to the panel's grey, and the
+// shift turned greys and whites blue and merged nearby hues.
 func adaptToPanelNeutral(img image.Image, displayPalette [][3]float64) image.Image {
 	if len(displayPalette) < 2 {
 		return img
