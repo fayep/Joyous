@@ -1265,6 +1265,12 @@ func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
 // after shared LAB/portrait/pre-dither preprocessing.
 // Map indices to send values with RenderIndicesToRGB (Samsung P1) or indicesToHi (InkJoy).
 func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPipeline, flatRGB bool, opts stuckiOptions) [][]byte {
+	// An image drawn only in the panel's own ink colours (an ink swatch chart)
+	// is already separated: every pixel is its ink, dot for dot. Dithering it
+	// would let colour detail and threshold modulation reshuffle the pattern.
+	if idx, ok := inkSeparated(img, displayPalette); ok {
+		return idx
+	}
 	// Photos go to float LAB once here and stay there through every stage
 	// (see labImage); they come back to 8-bit sRGB once for the dither and
 	// once for detailSrc.
@@ -2247,4 +2253,31 @@ func colorDetailGrid(src *image.RGBA, sigma float64) [][][3]float64 {
 		}
 	})
 	return out
+}
+
+// inkSeparated returns img's ink indices if every pixel is exactly one of
+// pal's colours.
+func inkSeparated(img image.Image, pal [][3]float64) ([][]byte, bool) {
+	rgba := asRGBA(img)
+	b := rgba.Bounds()
+	lut := make(map[[3]uint8]byte, len(pal))
+	for i, c := range pal {
+		if c[0] != math.Trunc(c[0]) || c[1] != math.Trunc(c[1]) || c[2] != math.Trunc(c[2]) {
+			return nil, false
+		}
+		lut[[3]uint8{uint8(c[0]), uint8(c[1]), uint8(c[2])}] = byte(i)
+	}
+	out := make([][]byte, b.Dy())
+	for y := range out {
+		out[y] = make([]byte, b.Dx())
+		row := rgba.Pix[rgba.PixOffset(b.Min.X, b.Min.Y+y):]
+		for x := range out[y] {
+			v, ok := lut[[3]uint8{row[4*x], row[4*x+1], row[4*x+2]}]
+			if !ok {
+				return nil, false
+			}
+			out[y][x] = v
+		}
+	}
+	return out, true
 }
