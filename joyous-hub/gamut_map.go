@@ -130,9 +130,12 @@ const (
 	gamutMapSteps = 20   // bisection steps along the line to the anchor
 	gamutMapCuspC = 20.0 // C* (from the panel's grey) by which the anchor is the cusp
 	// gamutMapMaxDL caps how far the anchor's lightness moves from the
-	// colour's: a hue whose cusp is very dark (violet, magenta) would
-	// otherwise go nearly black, and lightness reads first.
-	gamutMapMaxDL = 10.0
+	// colour's: lightness reads first. At 10, violet and magenta (whose
+	// cusps are very dark) went nearly black and the cube's light blue face
+	// rendered darker than its dark yellow one; at 0, bright yellow (cusp
+	// just under white) faded to near white (C* 12). 5 keeps the faces in
+	// order and yellow at C* 32.
+	gamutMapMaxDL = 5.0
 )
 
 // panelGrey is the panel's own grey at lightness L: the mix of its black and
