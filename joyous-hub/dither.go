@@ -116,7 +116,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	18: a swap only where it brings the panel closer to the photo as the eye
 //	    sees it (no dashes along faint texture)
 //	19: sharpening's knee 5 -> 10 L*
-const renderVersion = 19
+//	24: warm interiors with people adapted to their own white (warm_white.go);
+//	    20-23 were gamut-map trials on m1ni, never merged
+const renderVersion = 24
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1284,6 +1286,11 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 			pipe.LABChromaEnabled = false
 		case pipe.AutoWhiteBalance:
 			if g, ok := whiteBalanceGains(li); ok {
+				li = applyWhiteBalance(li, g)
+			}
+		}
+		if pipe.PeopleLikely && !mono && !hasRealWhites(li) {
+			if g, ok := warmWhiteGains(li, warmWhiteStrength); ok {
 				li = applyWhiteBalance(li, g)
 			}
 		}
