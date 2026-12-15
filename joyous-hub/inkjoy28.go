@@ -267,7 +267,7 @@ func inkjoy28PanelImage(img image.Image, meta ImageMeta, portrait bool) image.Im
 	if crop, ok := meta.Crops[cropKey]; ok && crop.W > 0 && crop.H > 0 {
 		img = cropFit(img, crop, w, h, frameFillBlack)
 	} else {
-		img = resizeTo(centerCropToAspect(img, float64(w)/float64(h)), w, h)
+		img = cropFit(img, fitCrop(img, w, h), w, h, frameFillBlack)
 	}
 	if !portrait {
 		img = rotate90CCW(img)

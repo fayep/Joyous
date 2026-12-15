@@ -7,11 +7,12 @@ import (
 	"math"
 )
 
-// Crops may extend past the photo. When cropping the top and bottom off a
-// portrait photo for a landscape frame loses too much (heads: Dad'07 on the
-// lounge), the crop can be taken wider than the photo, and the frame shows
-// the photo with its own colour beside it: white on the Samsung and the 10"
-// (and the other white-bordered panels), black on the 28.5".
+// A frame with no crop saved for its shape shows the whole photo (fitCrop):
+// at full height with bars beside it (pillarboxing) or at full width with bars
+// above and below (letterboxing), in the frame's own colour: white on the
+// Samsung and the 10" (and the other white-bordered panels), black on the
+// 28.5". A centre crop cut heads off portrait photos on the landscape frames
+// (Dad'07 on the lounge). A saved crop still fills the frame.
 //
 // Only the photo is processed and dithered. Padding processed with it would
 // skew the pipeline's view of the photo (a white border is the photo's
@@ -34,16 +35,19 @@ type paddedImage struct {
 	content image.Rectangle
 }
 
-// centreOverflow centres crop on any axis where it is wider or taller than
-// the photo, so the frame's colour is even on both sides.
-func centreOverflow(crop CropRect) CropRect {
-	if crop.W > 1 {
-		crop.X = (1 - crop.W) / 2
+// fitCrop is the crop of aspect ratio w:h that just contains the whole of
+// img, centred: the photo at full height with bars beside it, or at full width
+// with bars above and below. A frame with no crop saved for its shape shows
+// this, not a centre crop that may cut off heads.
+func fitCrop(img image.Image, w, h int) CropRect {
+	b := img.Bounds()
+	imgAR, targetAR := float64(b.Dx())/float64(b.Dy()), float64(w)/float64(h)
+	if targetAR > imgAR {
+		cw := targetAR / imgAR
+		return CropRect{X: (1 - cw) / 2, Y: 0, W: cw, H: 1}
 	}
-	if crop.H > 1 {
-		crop.Y = (1 - crop.H) / 2
-	}
-	return crop
+	ch := imgAR / targetAR
+	return CropRect{X: 0, Y: (1 - ch) / 2, W: 1, H: ch}
 }
 
 // cropOutsidePhoto reports whether crop extends past the photo's edges.
@@ -53,7 +57,7 @@ func cropOutsidePhoto(crop CropRect) bool {
 }
 
 // cropFit crops img to crop (fractions of img, which may extend past its
-// edges) and sizes the result to w x h. A crop inside the photo is applyCrop
+// edges, as fitCrop's do) and sizes the result to w x h. A crop inside the photo is applyCrop
 // and resizeTo; one that extends past it gives a paddedImage with the rest in
 // fill.
 func cropFit(img image.Image, crop CropRect, w, h int, fill color.RGBA) image.Image {

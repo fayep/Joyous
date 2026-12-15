@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 )
 
@@ -116,14 +117,18 @@ func TestPaddedImageRotatesAndKeepsOverlays(t *testing.T) {
 	}
 }
 
-// A crop wider or taller than the photo is centred on that axis.
-func TestCentreOverflow(t *testing.T) {
-	got := centreOverflow(CropRect{X: -0.9, Y: 0.1, W: 2, H: 0.5})
-	if got.X != -0.5 || got.Y != 0.1 {
-		t.Fatalf("wide crop %+v: want x -0.5, y unchanged", got)
+// With no crop saved, a frame shows the whole photo, centred.
+func TestFitCropShowsTheWholePhoto(t *testing.T) {
+	portrait := image.NewRGBA(image.Rect(0, 0, 30, 40))
+	if got, want := fitCrop(portrait, 160, 90), (CropRect{X: -0.6851851851851851, Y: 0, W: 2.3703703703703702, H: 1}); math.Abs(got.X-want.X) > 1e-9 || math.Abs(got.W-want.W) > 1e-9 || got.Y != 0 || got.H != 1 {
+		t.Fatalf("portrait in 16:9: %+v, want %+v", got, want)
 	}
-	got = centreOverflow(CropRect{X: 0.2, Y: 0, W: 0.5, H: 1.5})
-	if got.X != 0.2 || got.Y != -0.25 {
-		t.Fatalf("tall crop %+v: want x unchanged, y -0.25", got)
+	landscape := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	got := fitCrop(landscape, 3, 4)
+	if got.X != 0 || got.W != 1 || math.Abs(got.Y+got.H/2-0.5) > 1e-9 || got.H <= 1 {
+		t.Fatalf("16:9 in 3:4: %+v, want full width, centred, taller than the photo", got)
+	}
+	if c := fitCrop(landscape, 16, 9); cropOutsidePhoto(c) {
+		t.Fatalf("a photo already the frame's shape got bars: %+v", c)
 	}
 }

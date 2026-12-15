@@ -472,13 +472,7 @@ func (h *Hub) handleSaveCrop(w http.ResponseWriter, r *http.Request, id string) 
 		http.Error(w, "w and h must be > 0", http.StatusBadRequest)
 		return
 	}
-	rect := centreOverflow(CropRect{X: body.X, Y: body.Y, W: body.W, H: body.H})
-	// A crop may extend past the photo (the frame shows its own colour
-	// there, crop_pad.go) but must show some of it.
-	if rect.X >= 1 || rect.Y >= 1 || rect.X+rect.W <= 0 || rect.Y+rect.H <= 0 {
-		http.Error(w, "the crop must overlap the photo", http.StatusBadRequest)
-		return
-	}
+	rect := CropRect{X: body.X, Y: body.Y, W: body.W, H: body.H}
 	if err := h.images.SetCrop(id, body.Format, rect); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

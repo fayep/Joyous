@@ -296,7 +296,7 @@ func convertToSamsungPNG(raw []byte, profile SamsungDisplayProfile, crop CropRec
 	if hasCrop && crop.W > 0 && crop.H > 0 {
 		img = cropFit(img, crop, tw, th, frameFillWhite)
 	} else {
-		img = resizeTo(centerCropToSize(img, tw, th), tw, th)
+		img = cropFit(img, fitCrop(img, tw, th), tw, th, frameFillWhite)
 	}
 	indices := StuckiTwoPalette(img, pipe.SamsungDisplay[:], pipe, false, stuckiOptionsSamsung(pipe))
 	out := RenderIndicesToRGB(indices, pipe.SamsungSend[:])
