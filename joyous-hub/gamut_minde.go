@@ -75,29 +75,17 @@ func (s *hullSurface) lab(t int, u, v float64) [3]float64 {
 // turning red.
 const minDEwL, minDEwH = 9.0, 2.0
 
-// deWeights are dist2's weights on ΔL² and ΔH² (ΔC² is 1).
-type deWeights struct{ L, H float64 }
-
-var defaultDEWeights = deWeights{minDEwL, minDEwH}
-
-func dist2(a, b [3]float64) float64 { return dist2w(a, b, defaultDEWeights) }
-
-func dist2w(a, b [3]float64, w deWeights) float64 {
+func dist2(a, b [3]float64) float64 {
 	dL := a[0] - b[0]
 	ca, cb := math.Hypot(a[1], a[2]), math.Hypot(b[1], b[2])
 	dC := ca - cb
 	dab2 := (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])
 	dH2 := max(0, dab2-dC*dC)
-	return w.L*dL*dL + dC*dC + w.H*dH2
+	return minDEwL*dL*dL + dC*dC + minDEwH*dH2
 }
 
 // nearest returns the reachable colour closest to lab0.
 func (s *hullSurface) nearest(lab0 [3]float64) [3]float64 {
-	return s.nearestW(lab0, defaultDEWeights)
-}
-
-// nearestW is nearest under weights w.
-func (s *hullSurface) nearestW(lab0 [3]float64, w deWeights) [3]float64 {
 	lab := s.dist(lab0)
 	const keep = 3
 	var best [keep]int
@@ -107,7 +95,7 @@ func (s *hullSurface) nearestW(lab0 [3]float64, w deWeights) [3]float64 {
 		best[i] = -1
 	}
 	for i, p := range s.pts {
-		d := dist2w(p.lab, lab, w)
+		d := dist2(p.lab, lab)
 		if d >= bd[keep-1] {
 			continue
 		}
@@ -125,7 +113,7 @@ func (s *hullSurface) nearestW(lab0 [3]float64, w deWeights) [3]float64 {
 		}
 		p := s.pts[bi]
 		u, v, d := p.u, p.v, bd[0]
-		d = dist2w(p.lab, lab, w)
+		d = dist2(p.lab, lab)
 		step := 1.0 / surfSteps
 		for range 24 {
 			moved := false
@@ -134,7 +122,7 @@ func (s *hullSurface) nearestW(lab0 [3]float64, w deWeights) [3]float64 {
 				if nu < 0 || nv < 0 || nu+nv > 1 {
 					continue
 				}
-				if nd := dist2w(s.dist(s.lab(p.tri, nu, nv)), lab, w); nd < d {
+				if nd := dist2(s.dist(s.lab(p.tri, nu, nv)), lab); nd < d {
 					u, v, d, moved = nu, nv, nd, true
 				}
 			}

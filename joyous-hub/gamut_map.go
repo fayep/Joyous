@@ -37,8 +37,6 @@ type inkHull struct {
 	tableOnce sync.Once
 	table     [][3]float32 // see buildMapTable
 	surf      *hullSurface
-	warmOnce  sync.Once
-	warmTable [][3]float32 // mapTable under warmDEWeights
 	pal       [][3]float64 // linear light, 0-255
 }
 
@@ -160,17 +158,8 @@ const (
 )
 
 func (h *inkHull) buildMapTable() {
-	h.surf = h.buildSurface(h.pal)
-	h.table = h.mapTable(defaultDEWeights)
-}
-
-func (h *inkHull) buildWarmTable() {
-	h.tableOnce.Do(h.buildMapTable)
-	h.warmTable = h.mapTable(warmDEWeights)
-}
-
-func (h *inkHull) mapTable(w deWeights) [][3]float32 {
 	table := make([][3]float32, gmNL*gmNAB*gmNAB)
+	h.surf = h.buildSurface(h.pal)
 	parallelRows(gmNL, func(l0, l1 int) {
 		for li := l0; li < l1; li++ {
 			for ai := range gmNAB {
@@ -178,20 +167,19 @@ func (h *inkHull) mapTable(w deWeights) [][3]float32 {
 					lab := [3]float64{float64(li) * gmLStep, float64(ai)*gmABStep - 128, float64(bi)*gmABStep - 128}
 					out := lab
 					if !h.contains(h.enc(lab), gamutMapTol) {
-						out = h.surf.nearestW(lab, w)
+						out = h.surf.nearest(lab)
 					}
 					table[(li*gmNAB+ai)*gmNAB+bi] = [3]float32{float32(out[0]), float32(out[1]), float32(out[2])}
 				}
 			}
 		}
 	})
-	return table
+	h.table = table
 }
 
 // mapped returns the tabulated mapping of lab (trilinear).
-func (h *inkHull) mapped(lab [3]float64) [3]float64 { return mappedIn(h.table, lab) }
-
-func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
+func (h *inkHull) mapped(lab [3]float64) [3]float64 {
+	table := h.table
 	fl := math.Max(0, math.Min(gmNL-1.001, lab[0]/gmLStep))
 	fa := math.Max(0, math.Min(gmNAB-1.001, (lab[1]+128)/gmABStep))
 	fb := math.Max(0, math.Min(gmNAB-1.001, (lab[2]+128)/gmABStep))
@@ -226,35 +214,16 @@ func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 
 // applyGamutMap maps every out-of-reach pixel onto the palette's hull.
 func applyGamutMap(img image.Image, pal [][3]float64) image.Image {
-	return gamutMapImage(img, pal, false)
-}
-
-// gamutMapImage is applyGamutMap; with warm, out-of-reach light warm colours
-// are mapped holding hue (see warm_gamut.go).
-func gamutMapImage(img image.Image, pal [][3]float64, warm bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
 	}
 	h := inkHullFor(pal)
-	if warm {
-		h.warmOnce.Do(h.buildWarmTable)
-	} else {
-		h.tableOnce.Do(h.buildMapTable)
-	}
+	h.tableOnce.Do(h.buildMapTable)
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		if h.contains(h.enc(*lab), gamutMapTol) {
 			return false
 		}
-		m := h.mapped(*lab)
-		if warm {
-			if w := warmMapWeight(*lab); w > 0 {
-				s := mappedIn(h.warmTable, *lab)
-				for k := range 3 {
-					m[k] += w * (s[k] - m[k])
-				}
-			}
-		}
-		*lab = m
+		*lab = h.mapped(*lab)
 		return true
 	})
 }

@@ -116,9 +116,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	18: a swap only where it brings the panel closer to the photo as the eye
 //	    sees it (no dashes along faint texture)
 //	19: sharpening's knee 5 -> 10 L*
-//	23: light warm colours in people photos without real whites gamut mapped
-//	    holding hue (warm_gamut.go); 20-21 and the first 22 were trials on m1ni
-const renderVersion = 23
+//	24: warm interiors with people adapted to their own white (warm_white.go);
+//	    20-23 were gamut-map trials on m1ni, never merged
+const renderVersion = 24
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1275,7 +1275,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	// Photos go to float LAB once here and stay there through every stage
 	// (see labImage); they come back to 8-bit sRGB once for the dither and
 	// once for detailSrc.
-	mono, isPhoto, warmMap := false, false, false
+	mono, isPhoto := false, false
 	if !flatRGB && moreColorsThan(img, 6) {
 		li := toLabImage(img)
 		switch {
@@ -1289,9 +1289,13 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 				li = applyWhiteBalance(li, g)
 			}
 		}
+		if pipe.PeopleLikely && !mono && !hasRealWhites(li) {
+			if g, ok := warmWhiteGains(li, warmWhiteStrength); ok {
+				li = applyWhiteBalance(li, g)
+			}
+		}
 		img = li
 		isPhoto = true
-		warmMap = pipe.PeopleLikely && !mono && !hasRealWhites(li)
 		if pipe.ChromaCompensation && !mono {
 			pipe.chromaGains = chromaGainsFor(displayPalette)
 			pipe.chromaCap = gamutLUTFor(displayPalette)
@@ -1354,7 +1358,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		src = gamutMapImage(src, displayPalette, warmMap)
+		src = applyGamutMap(src, displayPalette)
 	}
 	// The swaps' target is the dither's, before its pre-dither noise.
 	swapTarget := src
