@@ -118,7 +118,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	19: sharpening's knee 5 -> 10 L*
 //	24: warm interiors with people adapted to their own white (warm_white.go);
 //	    20-23 were gamut-map trials on m1ni, never merged
-const renderVersion = 24
+//	25: no crop saved: the whole photo with bars in the frame's colour
+//	    (crop_pad.go), not a centre crop or a stretch
+const renderVersion = 25
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
