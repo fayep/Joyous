@@ -37,6 +37,8 @@ type inkHull struct {
 	tableOnce sync.Once
 	table     [][3]float32 // see buildMapTable
 	surf      *hullSurface
+	skinOnce  sync.Once
+	skinTable [][3]float32 // buildMapTable's under skinDEWeights
 	pal       [][3]float64 // linear light, 0-255
 }
 
@@ -158,8 +160,17 @@ const (
 )
 
 func (h *inkHull) buildMapTable() {
-	table := make([][3]float32, gmNL*gmNAB*gmNAB)
 	h.surf = h.buildSurface(h.pal)
+	h.table = h.mapTable(defaultDEWeights)
+}
+
+func (h *inkHull) buildSkinTable() {
+	h.tableOnce.Do(h.buildMapTable)
+	h.skinTable = h.mapTable(skinDEWeights)
+}
+
+func (h *inkHull) mapTable(w deWeights) [][3]float32 {
+	table := make([][3]float32, gmNL*gmNAB*gmNAB)
 	parallelRows(gmNL, func(l0, l1 int) {
 		for li := l0; li < l1; li++ {
 			for ai := range gmNAB {
@@ -167,19 +178,20 @@ func (h *inkHull) buildMapTable() {
 					lab := [3]float64{float64(li) * gmLStep, float64(ai)*gmABStep - 128, float64(bi)*gmABStep - 128}
 					out := lab
 					if !h.contains(h.enc(lab), gamutMapTol) {
-						out = h.surf.nearest(lab)
+						out = h.surf.nearestW(lab, w)
 					}
 					table[(li*gmNAB+ai)*gmNAB+bi] = [3]float32{float32(out[0]), float32(out[1]), float32(out[2])}
 				}
 			}
 		}
 	})
-	h.table = table
+	return table
 }
 
 // mapped returns the tabulated mapping of lab (trilinear).
-func (h *inkHull) mapped(lab [3]float64) [3]float64 {
-	table := h.table
+func (h *inkHull) mapped(lab [3]float64) [3]float64 { return mappedIn(h.table, lab) }
+
+func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 	fl := math.Max(0, math.Min(gmNL-1.001, lab[0]/gmLStep))
 	fa := math.Max(0, math.Min(gmNAB-1.001, (lab[1]+128)/gmABStep))
 	fb := math.Max(0, math.Min(gmNAB-1.001, (lab[2]+128)/gmABStep))
