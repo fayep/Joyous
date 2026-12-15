@@ -8,14 +8,17 @@ import (
 // Defaults chosen on the Samsung (23 Oct 2026): at 0.6 / 1.0 px the boost was
 // lost in the dither; 0.9 / 1.4 px survived it but over-crisped hard edges
 // (cart wheels, harness), hence the taper: fine detail gets ~amount, strong
-// edges at most amount*knee L*.
+// edges at most amount*knee L*. The knee went from 5 to 10 L* once detail
+// swaps judged by viewed error replaced the old ones (Dec 2026): detail
+// rose on every test photo with error unchanged; with no knee the wheels'
+// spokes were outlined again and the loch's wavelets turned to streaks.
 const (
 	defaultSharpenAmount = 1.2
 	defaultSharpenRadius = 1.4
 	// sharpenThresholdL is the soft threshold in L* units.
 	sharpenThresholdL = 1.5
 	// sharpenKneeL is where the boost starts to roll off, in L* units.
-	sharpenKneeL = 5.0
+	sharpenKneeL = 10.0
 )
 
 // shouldSharpen gates the unsharp mask like the LAB passes: never for flat

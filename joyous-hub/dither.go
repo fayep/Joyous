@@ -113,7 +113,10 @@ const stuckiPeachThresholdExtra = 0.28
 //	16: each pixel's four inks from the tetrahedron containing its own colour,
 //	    not the nearest lookup-grid node's (crackle on smooth skin)
 //	17: photos' dots swapped towards the photo's fine detail (swapForDetail)
-const renderVersion = 17
+//	18: a swap only where it brings the panel closer to the photo as the eye
+//	    sees it (no dashes along faint texture)
+//	19: sharpening's knee 5 -> 10 L*
+const renderVersion = 19
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1350,6 +1353,8 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	if !flatRGB {
 		src = applyGamutMap(src, displayPalette)
 	}
+	// The swaps' target is the dither's, before its pre-dither noise.
+	swapTarget := src
 	if opts.PreDither && !flatRGB {
 		src = applyPreDitherNoise(src, stuckiPreDitherNoise)
 	}
@@ -1366,7 +1371,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 	}
 	idx := StuckiDither(src, displayPalette, opts)
 	if isPhoto {
-		swapForDetail(idx, displayPalette, photo, stuckiDetailSwap)
+		swapForDetail(idx, displayPalette, photo, swapTarget)
 	}
 	return idx
 }
@@ -2271,20 +2276,30 @@ func smoothstep01(t float64) float64 {
 	return t * t * (3 - 2*t)
 }
 
-// stuckiDetailSwap is swapForDetail's threshold (L* x L*). At 30, fine
-// detail kept (1-2.5 px, rendered vs source, 23 photos) went 0.829 -> 0.954
-// on the lounge and 0.779 -> 0.859 on the 28.5" with colour error at viewing
-// distance unchanged; on the panels it re-separated the forks of Lightning
-// over DD without looking oversharpened. 100 was more conservative (0.891,
-// 0.809) and lost on the panels.
-const stuckiDetailSwap = 30.0
+// detailSwapView is the blur (sigma, px) that stands in for the eye at
+// viewing distance when swapForDetail judges a swap.
+const detailSwapView = 1.0
 
-// swapForDetail rearranges the dither's dots so darker inks sit on the dark
-// side of the photo's fine detail: neighbouring pixels p, q swap inks when
-// (D(p) - D(q)) * (L(ink q) - L(ink p)) > tau, where D is the photo's
-// lightness minus its blur (sigma 1.5 px). Swaps keep every neighbourhood's
-// inks, so the colour at viewing distance is unchanged, and smooth areas (no
-// detail) keep the dither's texture.
+// detailSwapFloor (L*) is the smallest difference in the photo's detail
+// across a pair that dots move for: about the smallest visible, so smooth
+// areas keep the dither's texture.
+const detailSwapFloor = 1.0
+
+// swapForDetail rearranges the dither's dots to bring the photo's fine
+// detail back: neighbouring pixels swap inks when that brings the panel,
+// blurred as the eye sees it, closer to the target lightness, which is the
+// dither target's local mean (blur sigma 1.5 px) plus the photo's detail
+// D (its lightness minus the same blur). Swaps keep every neighbourhood's
+// inks, so the colour at viewing distance is unchanged.
+//
+// It is a direct binary search restricted to swaps: each swap is judged by
+// the change in squared error after the blur, so a dot moves only when the
+// detail it follows is big enough to be worth a whole dot's contrast. Faint
+// texture is left alone (a ripple of 1 L* is not drawn as dashes of white
+// ink 39 L* lighter than the red beside it), and neither is noise. The
+// blur is in linear light, as the eye blends dots: in L* a mix of dark and
+// light dots reads darker than it looks, and a faint dark line got lighter
+// dots.
 //
 // Why it's needed: the gamut map moves each out-of-reach colour to the
 // closest reachable one independently, which flattens local contrast where
@@ -2292,62 +2307,178 @@ const stuckiDetailSwap = 30.0
 // 0.68 to 0.63 of the source's when the map arrived). Putting the detail
 // back into the target pushed it out of reach again and cost colour; moving
 // dots the dither has already chosen costs none.
-func swapForDetail(idx [][]byte, pal [][3]float64, photo image.Image, tau float64) {
+func swapForDetail(idx [][]byte, pal [][3]float64, photo, target image.Image) {
 	h := len(idx)
 	if h == 0 {
 		return
 	}
 	w := len(idx[0])
-	inkL := make([]float64, len(pal))
+	// The eye blends neighbouring dots in linear light, so the panel and its
+	// target are compared as luminance Y (0..1); the detail is measured in L*.
+	inkY := make([]float64, len(pal))
 	for i, c := range pal {
-		inkL[i] = srgbToLAB(unitRGB(c))[0]
+		inkY[i] = lstarToY(srgbToLAB(unitRGB(c))[0])
 	}
-	li := toLabImage(photo)
-	if li.rect.Dx() != w || li.rect.Dy() != h {
+	P, okP := lightnessPlane(photo, w, h)
+	T, okT := lightnessPlane(target, w, h)
+	if !okP || !okT {
 		return
 	}
-	L := make([]float32, w*h)
-	for i, p := range li.lab {
-		L[i] = float32(p[0])
-	}
 	const sigma = 1.5
-	bl := gaussianBlurPlane(L, w, h, sigma)
-	D := make([]float64, w*h)
-	for i := range D {
-		D[i] = float64(L[i] - bl[i])
+	bp := gaussianBlurPlane(P, w, h, sigma)
+	bt := gaussianBlurPlane(T, w, h, sigma)
+	D := make([]float32, w*h)
+	e := make([]float32, w*h)
+	for y := range h {
+		for x := range w {
+			i := y*w + x
+			D[i] = P[i] - bp[i]
+			e[i] = float32(inkY[idx[y][x]] - lstarToY(float64(bt[i]+D[i])))
+		}
 	}
-	for pass := 0; pass < 2; pass++ {
-		moved := make([]bool, w*h)
+	const gate = detailSwapFloor
+
+	// The blurred error's energy is sum (G*e)^2; its change for a swap needs
+	// c = C*e, where C = G (x) G is the blur's autocorrelation (separable).
+	g := gaussianKernel(detailSwapView)
+	r := len(g) / 2
+	c1 := make([]float64, 4*r+1)
+	for i := range g {
+		for j := range g {
+			c1[i+j] += g[i] * g[j]
+		}
+	}
+	R := 2 * r
+	C := func(dx, dy int) float64 { return c1[R+dx] * c1[R+dy] }
+	c := convolveZero(e, w, h, c1)
+	c0 := C(0, 0)
+	add := func(px, py int, v float64) {
+		for dy := -R; dy <= R; dy++ {
+			yy := py + dy
+			if yy < 0 || yy >= h {
+				continue
+			}
+			for dx := -R; dx <= R; dx++ {
+				xx := px + dx
+				if xx < 0 || xx >= w {
+					continue
+				}
+				c[yy*w+xx] += v * C(dx, dy)
+			}
+		}
+	}
+	for range 4 {
+		swaps := 0
 		for y := range h {
 			for x := range w {
 				p := y*w + x
-				if moved[p] {
-					continue
-				}
-				best, bestG := -1, tau
+				a := idx[y][x]
+				bestQ, bestD, bestDE := -1, 0.0, 0.0
 				for _, o := range [4][2]int{{1, 0}, {0, 1}, {1, 1}, {-1, 1}} {
 					nx, ny := x+o[0], y+o[1]
 					if nx < 0 || nx >= w || ny >= h {
 						continue
 					}
 					q := ny*w + nx
-					if moved[q] {
-						continue
-					}
-					a, b := idx[y][x], idx[ny][nx]
+					b := idx[ny][nx]
 					if a == b {
 						continue
 					}
-					if g := (D[p] - D[q]) * (inkL[b] - inkL[a]); g > bestG {
-						best, bestG = q, g
+					if d := D[p] - D[q]; d < gate && d > -gate {
+						continue
+					}
+					// p takes ink b and q ink a: the panel changes by +delta
+					// at p and -delta at q.
+					delta := inkY[b] - inkY[a]
+					dE := 2*delta*(c[p]-c[q]) + 2*delta*delta*(c0-C(o[0], o[1]))
+					if dE < bestDE {
+						bestQ, bestD, bestDE = q, delta, dE
 					}
 				}
-				if best >= 0 {
-					qx, qy := best%w, best/w
+				if bestQ >= 0 {
+					qx, qy := bestQ%w, bestQ/w
 					idx[y][x], idx[qy][qx] = idx[qy][qx], idx[y][x]
-					moved[p], moved[best] = true, true
+					add(x, y, bestD)
+					add(qx, qy, -bestD)
+					swaps++
 				}
 			}
 		}
+		if swaps == 0 {
+			break
+		}
 	}
+}
+
+// lstarToY is the relative luminance (0..1) of lightness L*.
+func lstarToY(l float64) float64 {
+	l = max(0, min(100, l))
+	if f := (l + 16) / 116; l > 8 {
+		return f * f * f
+	}
+	return l / 903.3
+}
+
+// lightnessPlane is img's L* as a w x h plane; false when the sizes differ.
+func lightnessPlane(img image.Image, w, h int) ([]float32, bool) {
+	li := toLabImage(img)
+	if li.rect.Dx() != w || li.rect.Dy() != h {
+		return nil, false
+	}
+	L := make([]float32, w*h)
+	for i, p := range li.lab {
+		L[i] = float32(p[0])
+	}
+	return L, true
+}
+
+// gaussianKernel is a normalised 1D Gaussian of radius ceil(3 sigma).
+func gaussianKernel(sigma float64) []float64 {
+	r := int(math.Ceil(3 * sigma))
+	k := make([]float64, 2*r+1)
+	sum := 0.0
+	for i := range k {
+		x := float64(i - r)
+		k[i] = math.Exp(-x * x / (2 * sigma * sigma))
+		sum += k[i]
+	}
+	for i := range k {
+		k[i] /= sum
+	}
+	return k
+}
+
+// convolveZero convolves a plane with the separable kernel k (x) k, taking
+// pixels outside the plane as zero.
+func convolveZero(src []float32, w, h int, k []float64) []float64 {
+	r := len(k) / 2
+	tmp := make([]float64, w*h)
+	out := make([]float64, w*h)
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			for x := range w {
+				acc := 0.0
+				for j, kv := range k {
+					if xx := x + j - r; xx >= 0 && xx < w {
+						acc += kv * float64(src[y*w+xx])
+					}
+				}
+				tmp[y*w+x] = acc
+			}
+		}
+	})
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			for x := range w {
+				acc := 0.0
+				for j, kv := range k {
+					if yy := y + j - r; yy >= 0 && yy < h {
+						acc += kv * tmp[yy*w+x]
+					}
+				}
+				out[y*w+x] = acc
+			}
+		}
+	})
+	return out
 }
