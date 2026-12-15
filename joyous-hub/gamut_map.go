@@ -226,20 +226,32 @@ func mappedIn(table [][3]float32, lab [3]float64) [3]float64 {
 
 // applyGamutMap maps every out-of-reach pixel onto the palette's hull.
 func applyGamutMap(img image.Image, pal [][3]float64) image.Image {
+	return gamutMapImage(img, pal, false)
+}
+
+// gamutMapImage is applyGamutMap; with warm, out-of-reach light warm colours
+// are mapped holding hue (see warm_gamut.go).
+func gamutMapImage(img image.Image, pal [][3]float64, warm bool) image.Image {
 	if len(pal) < 4 || len(pal) > 8 {
 		return img
 	}
 	h := inkHullFor(pal)
-	h.warmOnce.Do(h.buildWarmTable)
+	if warm {
+		h.warmOnce.Do(h.buildWarmTable)
+	} else {
+		h.tableOnce.Do(h.buildMapTable)
+	}
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		if h.contains(h.enc(*lab), gamutMapTol) {
 			return false
 		}
 		m := h.mapped(*lab)
-		if w := warmMapWeight(*lab); w > 0 {
-			s := mappedIn(h.warmTable, *lab)
-			for k := range 3 {
-				m[k] += w * (s[k] - m[k])
+		if warm {
+			if w := warmMapWeight(*lab); w > 0 {
+				s := mappedIn(h.warmTable, *lab)
+				for k := range 3 {
+					m[k] += w * (s[k] - m[k])
+				}
 			}
 		}
 		*lab = m

@@ -30,7 +30,7 @@ func TestWarmGamutKeepsPaleSkinPink(t *testing.T) {
 	h := inkHullFor(testInksLounge)
 	h.tableOnce.Do(h.buildMapTable)
 	plain := h.mapped(cheek)
-	got := applyGamutMap(uniformLab(cheek, 4), testInksLounge).(*labImage).lab[0]
+	got := gamutMapImage(uniformLab(cheek, 4), testInksLounge, true).(*labImage).lab[0]
 	if hue := labHue(got); math.Abs(hue-61) > 12 {
 		t.Fatalf("a 61° cheek mapped to %.0f° (usual map: %.0f°)", hue, labHue(plain))
 	}
@@ -49,18 +49,18 @@ func TestWarmGamutKeepsCreamOffYellow(t *testing.T) {
 	h := inkHullFor(testInksLounge)
 	h.tableOnce.Do(h.buildMapTable)
 	plain := labHue(h.mapped(cream))
-	got := labHue(applyGamutMap(uniformLab(cream, 4), testInksLounge).(*labImage).lab[0])
+	got := labHue(gamutMapImage(uniformLab(cream, 4), testInksLounge, true).(*labImage).lab[0])
 	if got-78 > (plain-78)/2 {
 		t.Fatalf("cream (78°) mapped to %.0f° (usual map: %.0f°)", got, plain)
 	}
 }
 
-// Neutrals and cool colours keep the usual map.
+// Neutrals, cool colours and reds keep the usual map.
 func TestWarmGamutLeavesCoolColours(t *testing.T) {
 	h := inkHullFor(testInksLounge)
 	h.tableOnce.Do(h.buildMapTable)
-	for _, lab := range [][3]float64{{80, 0.5, 1}, {60, -30, -40}, {40, 10, -60}} {
-		got := applyGamutMap(uniformLab(lab, 4), testInksLounge).(*labImage).lab[0]
+	for _, lab := range [][3]float64{{80, 0.5, 1}, {60, -30, -40}, {40, 10, -60}, {55, 60, 25}} {
+		got := gamutMapImage(uniformLab(lab, 4), testInksLounge, true).(*labImage).lab[0]
 		if want := lab; h.contains(h.enc(lab), gamutMapTol) {
 			if got != want {
 				t.Fatalf("reachable %v changed to %v", lab, got)
@@ -70,5 +70,26 @@ func TestWarmGamutLeavesCoolColours(t *testing.T) {
 		if want := h.mapped(lab); math.Abs(got[0]-want[0])+math.Abs(got[1]-want[1])+math.Abs(got[2]-want[2]) > 1e-6 {
 			t.Fatalf("%v: warm map applied (%v, usual %v)", lab, got, want)
 		}
+	}
+}
+
+// The warm map is off by default, and a photo with real whites is told
+// apart from a warm interior.
+func TestWarmGamutOnlyWhenAsked(t *testing.T) {
+	cheek := [3]float64{60, 25 * math.Cos(61*math.Pi/180), 25 * math.Sin(61*math.Pi/180)}
+	h := inkHullFor(testInksLounge)
+	h.tableOnce.Do(h.buildMapTable)
+	if got, want := applyGamutMap(uniformLab(cheek, 4), testInksLounge).(*labImage).lab[0], h.mapped(cheek); got != want {
+		t.Fatalf("applyGamutMap used the warm map: %v, want %v", got, want)
+	}
+	interior := uniformLab([3]float64{70, 5, 20}, 20)
+	if hasRealWhites(interior) {
+		t.Fatal("a cream interior counted as having real whites")
+	}
+	for i := range 8 { // 2% white paint
+		interior.lab[i] = [3]float64{92, 0.5, 2}
+	}
+	if !hasRealWhites(interior) {
+		t.Fatal("2% near-neutral white at L*92 not counted as real whites")
 	}
 }
