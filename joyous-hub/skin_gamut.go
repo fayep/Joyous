@@ -13,10 +13,13 @@ import (
 // lightness 9x, so it kept those faces light and turned them yellow (hue
 // 55-85° -> 95-110°: Claire & Chiren, Sabrina, Mum & Dad Do Country). People
 // accept a face a little darker far more readily than a yellow or grey one,
-// so inside faces out-of-reach warm colours use skinDEWeights: lightness 3x
-// and hue 6x, which keeps a pale cheek's hue within about 6° for about 10 L*.
-// Lightness 2x looked ruddy on Mum; hue 2x still let highlights go yellow.
-var skinDEWeights = deWeights{L: 3, H: 6}
+// so inside faces out-of-reach warm colours use skinDEWeights: lightness 6x
+// (against 9x) and hue 12x (against 2x). Hue is held first and chroma is
+// what gives: a pale cheek stays light and faintly pink, about 4 L* darker
+// than the usual map. Lightness 3x / hue 6x kept more chroma but took faces
+// 7-8 L* darker, and dark low-chroma skin reads brown: Mum Casual looked like
+// an 1880s print against her yellow curtains.
+var skinDEWeights = deWeights{L: 6, H: 12}
 
 // skinMapWeight is how much a colour inside a face takes the skin map: any
 // warm colour (hue up to about 140°) with some chroma. A narrower skin-hue

@@ -116,8 +116,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	18: a swap only where it brings the panel closer to the photo as the eye
 //	    sees it (no dashes along faint texture)
 //	19: sharpening's knee 5 -> 10 L*
-//	20: skin in faces gamut mapped holding hue (skinDEWeights)
-const renderVersion = 20
+//	20: skin in faces gamut mapped holding hue (skinDEWeights 3/6)
+//	21: skinDEWeights 6/12 (lighter faces; 3/6 went brown)
+const renderVersion = 21
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.

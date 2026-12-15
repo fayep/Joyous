@@ -21,7 +21,9 @@ func labHue(lab [3]float64) float64 {
 func everywhere(int, int) float64 { return 1 }
 
 // A pale pink cheek just under the lounge's white ink: the usual map keeps it
-// light and turns it yellow; in a face the skin map keeps it pink.
+// light and turns it yellow. In a face the skin map keeps its hue, leaves it
+// visibly tinted, and keeps it within 6 L* of the usual map's lightness
+// (darker went brown: Mum Casual).
 func TestSkinGamutKeepsPaleSkinPink(t *testing.T) {
 	// The lounge's measured inks (colour override, Nov 2026).
 	pal := [][3]float64{{30, 33, 50}, {151, 165, 163}, {166, 156, 26}, {108, 34, 27}, {0, 84, 132}, {52, 97, 87}}
@@ -31,8 +33,11 @@ func TestSkinGamutKeepsPaleSkinPink(t *testing.T) {
 	if h := labHue(skin); math.Abs(h-61) > 12 {
 		t.Fatalf("skin map moved a 61° cheek to %.0f° (usual map: %.0f°)", h, labHue(plain))
 	}
-	if math.Hypot(skin[1], skin[2]) < 8 {
-		t.Fatalf("skin map greyed the cheek: %v", skin)
+	if c := math.Hypot(skin[1], skin[2]); c < 3 {
+		t.Fatalf("skin map greyed the cheek: C* %.1f", c)
+	}
+	if d := plain[0] - skin[0]; d > 6 {
+		t.Fatalf("skin map darkened the cheek %.1f L* below the usual map (%.1f -> %.1f)", d, plain[0], skin[0])
 	}
 }
 
