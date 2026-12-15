@@ -115,7 +115,8 @@ const stuckiPeachThresholdExtra = 0.28
 //	17: photos' dots swapped towards the photo's fine detail (swapForDetail)
 //	18: a swap only where it brings the panel closer to the photo as the eye
 //	    sees it (no dashes along faint texture)
-const renderVersion = 18
+//	19: sharpening's knee 5 -> 10 L*
+const renderVersion = 19
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
