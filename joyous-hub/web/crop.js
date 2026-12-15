@@ -259,7 +259,9 @@ function layoutImg(){
   const iw = img.naturalWidth,  ih = img.naturalHeight;
   if(!iw || !ih) return;
   const b = fitCrop(cropAR, iw/ih);
-  const scale = Math.min(sw/(iw*b.w), sh/(ih*b.h));
+  // A margin so the crop box's handles stay whole at the widest crop.
+  const pad = 14;
+  const scale = Math.min((sw-2*pad)/(iw*b.w), (sh-2*pad)/(ih*b.h));
   const dw = iw*scale, dh = ih*scale;
   const ox = (sw-b.w*dw)/2 - b.x*dw, oy = (sh-b.h*dh)/2 - b.y*dh;
   img.style.cssText = 'left:'+ox+'px;top:'+oy+'px;width:'+dw+'px;height:'+dh+'px';
