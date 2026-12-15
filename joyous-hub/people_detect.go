@@ -20,9 +20,6 @@ const (
 	peopleVisionMaxSide = 1600
 )
 
-// faceBox is a face's box as fractions of the image, origin top left.
-type faceBox struct{ x, y, w, h float64 }
-
 // detectPeopleLikely reports whether img shows people: Apple Vision face
 // detection where available, else the skin-colour heuristic.
 func detectPeopleLikely(img image.Image) bool {

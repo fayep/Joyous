@@ -37,8 +37,8 @@ type inkHull struct {
 	tableOnce sync.Once
 	table     [][3]float32 // see buildMapTable
 	surf      *hullSurface
-	skinOnce  sync.Once
-	skinTable [][3]float32 // buildMapTable's under skinDEWeights
+	warmOnce  sync.Once
+	warmTable [][3]float32 // mapTable under warmDEWeights
 	pal       [][3]float64 // linear light, 0-255
 }
 
@@ -164,9 +164,9 @@ func (h *inkHull) buildMapTable() {
 	h.table = h.mapTable(defaultDEWeights)
 }
 
-func (h *inkHull) buildSkinTable() {
+func (h *inkHull) buildWarmTable() {
 	h.tableOnce.Do(h.buildMapTable)
-	h.skinTable = h.mapTable(skinDEWeights)
+	h.warmTable = h.mapTable(warmDEWeights)
 }
 
 func (h *inkHull) mapTable(w deWeights) [][3]float32 {
@@ -230,12 +230,19 @@ func applyGamutMap(img image.Image, pal [][3]float64) image.Image {
 		return img
 	}
 	h := inkHullFor(pal)
-	h.tableOnce.Do(h.buildMapTable)
+	h.warmOnce.Do(h.buildWarmTable)
 	return labMap(img, func(_, _ int, lab *[3]float64) bool {
 		if h.contains(h.enc(*lab), gamutMapTol) {
 			return false
 		}
-		*lab = h.mapped(*lab)
+		m := h.mapped(*lab)
+		if w := warmMapWeight(*lab); w > 0 {
+			s := mappedIn(h.warmTable, *lab)
+			for k := range 3 {
+				m[k] += w * (s[k] - m[k])
+			}
+		}
+		*lab = m
 		return true
 	})
 }

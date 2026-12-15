@@ -116,9 +116,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	18: a swap only where it brings the panel closer to the photo as the eye
 //	    sees it (no dashes along faint texture)
 //	19: sharpening's knee 5 -> 10 L*
-//	20: skin in faces gamut mapped holding hue (skinDEWeights 3/6)
-//	21: skinDEWeights 6/12 (lighter faces; 3/6 went brown)
-const renderVersion = 21
+//	22: light warm colours gamut mapped holding hue (warmDEWeights); 20 and
+//	    21 were skin-only trials of it on m1ni, never merged
+const renderVersion = 22
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -1323,9 +1323,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		src = ApplyLABProcessing(img, pipe, fitPalette, opts.DynamicRange)
 		fitDR = opts.DynamicRange && pipe.LABDynamicRangeStops > 0
 	}
-	var faces func(x, y int) float64
 	if ray {
-		faces = faceWeights(img)
 		src = ApplyInkAffinityRay(src, displayPalette, pipe.LABInkAffinityRayStrength, pipe.PortraitEnhance)
 		if fitDR {
 			src = remapRayDRSpan(src, pipe, rayFitPalette, displayPalette)
@@ -1355,11 +1353,7 @@ func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPi
 		opts.detailSrc = photo
 	}
 	if !flatRGB {
-		if ray {
-			src = applyGamutMapPeople(src, displayPalette, faces)
-		} else {
-			src = applyGamutMap(src, displayPalette)
-		}
+		src = applyGamutMap(src, displayPalette)
 	}
 	// The swaps' target is the dither's, before its pre-dither noise.
 	swapTarget := src
