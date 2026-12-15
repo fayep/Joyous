@@ -98,13 +98,12 @@ func remarkablePanelImage(img image.Image, meta ImageMeta, mutate func(img image
 		w, h = remarkableH, remarkableW
 	}
 	if hasCrop {
-		img = applyCrop(img, crop)
+		img = cropFit(img, crop, w, h, frameFillWhite)
 	} else {
-		img = centerCropToAspect(img, float64(w)/float64(h))
+		img = resizeTo(centerCropToAspect(img, float64(w)/float64(h)), w, h)
 	}
-	img = resizeTo(img, w, h)
 	if mutate != nil {
-		img = mutate(img, portrait)
+		img = withPadding(img, mutate(img, portrait))
 	}
 	if !portrait {
 		img = rotate90CCW(img)

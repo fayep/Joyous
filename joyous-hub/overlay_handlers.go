@@ -324,7 +324,7 @@ func prepareSamsungFrameRGBA(raw []byte, profile SamsungDisplayProfile, crop Cro
 	}
 	img = applyRotateOverride(img, rotateOverride)
 	if hasCrop && crop.W > 0 && crop.H > 0 {
-		img = applyCrop(img, crop)
+		return cropFit(img, crop, tw, th, frameFillWhite), nil
 	} else {
 		img = centerCropToSize(img, tw, th)
 	}
