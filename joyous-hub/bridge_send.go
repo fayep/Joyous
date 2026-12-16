@@ -277,12 +277,17 @@ func cropsToProtocol(crops map[string]CropRect) map[string]protocol.CropRect {
 
 func buildSendImageBody(h *Hub, dev *Device, imageID, overlayToken, sendID string, overlayCfg *OverlayConfig, overlayWeather *WeatherSnapshot) (protocol.SendImageBody, error) {
 	body := protocol.SendImageBody{
-		ImageID:       imageID,
-		OverlayToken:  overlayToken,
-		SendID:        sendID,
-		HubBaseURL:    hubBaseURL(h.serverAddr),
-		ColorOverride: paletteToProtocolRGB(h.devices.ColorOverride(dev.ID)),
-		Transition:    dev.Transition,
+		ImageID:      imageID,
+		OverlayToken: overlayToken,
+		SendID:       sendID,
+		HubBaseURL:   hubBaseURL(h.serverAddr),
+		Transition:   dev.Transition,
+	}
+	// The colour overrides live in the hub's registry. The bridge rebuilds
+	// bodies for retries with a Hub that has no registry, and carries the
+	// hub's override from the original send instead.
+	if h.devices != nil {
+		body.ColorOverride = paletteToProtocolRGB(h.devices.ColorOverride(dev.ID))
 	}
 	if h.images != nil {
 		crops, err := h.images.GetCrops(imageID)
