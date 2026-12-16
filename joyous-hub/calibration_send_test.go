@@ -3,10 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"net/http/httptest"
 	"testing"
 
 	"joyous-hub/bridgehub"
@@ -172,32 +172,6 @@ func TestRemoveStoredCalibrationImages(t *testing.T) {
 			if m, _ := filepath.Glob(pattern); len(m) != 0 {
 				t.Fatalf("left behind %v", m)
 			}
-		}
-	}
-}
-
-// A retry hands the bridge's resender the chart a calibration send carried
-// and the colour override the hub sent (the bridge's own registry has none).
-func TestInkJoyRetryKeepsCalibrationAndOverride(t *testing.T) {
-	h := buildTestHub(t)
-	retry := NewInkJoySendRetry(h)
-	var got []*inkjoyRetryEntry
-	retry.SetResender(func(e *inkjoyRetryEntry) error {
-		got = append(got, e)
-		return nil
-	})
-	cal := &protocol.CalibrationImage{Name: "color-primaries-6ink-1600x1200.png", PNG: []byte("png")}
-	override := paletteToProtocolRGB(testOverride)
-	retry.TrackCalibrationFromBridge("s1", "AABBCCDDEEFF", "http://hub", override, cal)
-	retry.TrackFromBridge("s2", "AABBCCDDEE10", "img1", "", "http://hub", override)
-	retry.doRetry(retry.pending["s1"])
-	retry.doRetry(retry.pending["s2"])
-	if len(got) != 2 || got[0].calibration != cal || got[1].calibration != nil {
-		t.Fatalf("resent entries: %+v", got)
-	}
-	for _, e := range got {
-		if len(e.colorOverride) != 6 {
-			t.Fatalf("override lost on retry: %+v", e)
 		}
 	}
 }

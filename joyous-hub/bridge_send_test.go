@@ -138,23 +138,3 @@ func TestBridgeEncodeInkJoyOverlayTokenMismatch(t *testing.T) {
 		t.Fatalf("expected token mismatch, got %v", err)
 	}
 }
-
-// The bridge rebuilds a send body for a retry with a Hub that has images but
-// no device registry (main_inkjoy_bridge.go's encodeHub). That must not panic:
-// a 13" retry on 15 Dec 2026 crashed the bridge here.
-func TestBuildSendImageBodyWithoutDeviceRegistry(t *testing.T) {
-	full := buildTestHub(t)
-	id, err := full.images.Store(bytesReader(makeTestPNG()), "test.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bridgeHub := &Hub{images: full.images, serverAddr: "127.0.0.1:18080"}
-	dev := &Device{ID: "94A990D08BE0", Type: DeviceTypeInkJoy}
-	body, err := buildSendImageBody(bridgeHub, dev, id, "", "send", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if body.ImageID != id || body.ColorOverride != nil {
-		t.Fatalf("body %+v", body)
-	}
-}

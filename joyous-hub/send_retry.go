@@ -30,19 +30,26 @@ type InkJoySendRetry struct {
 }
 
 type inkjoyRetryEntry struct {
-	sendID        string
-	deviceID      string
-	imageID       string
-	overlayToken  string
-	hubBaseURL    string
-	colorOverride []protocol.RGB
-	// calibration is set for a calibration send: retries re-render it,
-	// since there is no library image to rebuild the send from.
-	calibration *protocol.CalibrationImage
+	sendID       string
+	deviceID     string
+	imageID      string
+	overlayToken string
+	// play is the file the bridge already rendered for this send; a bridge
+	// retry points a new play message at it rather than rendering again.
+	play        *inkjoyPlayFile
 	attempts    int
 	created     time.Time
 	lastAttempt time.Time
 	ackTimer    *time.Timer
+}
+
+// inkjoyPlayFile is a rendered play file in the hub's InkJoy cache and what a
+// play message pointing at it carries.
+type inkjoyPlayFile struct {
+	URL     string
+	Size    int64
+	Hash    string
+	Overlay *protocol.OverlaySendBody
 }
 
 // InkJoyRetryResender re-publishes a pending InkJoy send (bridge mode).
@@ -103,21 +110,16 @@ func (r *InkJoySendRetry) sendFinished(sendID string) bool {
 
 // Track watches an InkJoy send until play_ack completes or retries are exhausted.
 func (r *InkJoySendRetry) Track(sendID, deviceID, imageID, overlayToken string) {
-	r.track(sendID, deviceID, imageID, overlayToken, "", nil, nil)
+	r.track(sendID, deviceID, imageID, overlayToken, nil)
 }
 
-// TrackFromBridge is Track with hub_base_url and the hub-resolved color
-// override for bridge-side encode retries — see protocol.SendImageBody.ColorOverride.
-func (r *InkJoySendRetry) TrackFromBridge(sendID, deviceID, imageID, overlayToken, hubBaseURL string, colorOverride []protocol.RGB) {
-	r.track(sendID, deviceID, imageID, overlayToken, hubBaseURL, colorOverride, nil)
+// TrackFromBridge is Track for a play the bridge published, with the file it
+// played so that a retry can play the same file again.
+func (r *InkJoySendRetry) TrackFromBridge(sendID, deviceID, imageID string, play inkjoyPlayFile) {
+	r.track(sendID, deviceID, imageID, "", &play)
 }
 
-// TrackCalibrationFromBridge is TrackFromBridge for a calibration send.
-func (r *InkJoySendRetry) TrackCalibrationFromBridge(sendID, deviceID, hubBaseURL string, colorOverride []protocol.RGB, cal *protocol.CalibrationImage) {
-	r.track(sendID, deviceID, "", "", hubBaseURL, colorOverride, cal)
-}
-
-func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken, hubBaseURL string, colorOverride []protocol.RGB, cal *protocol.CalibrationImage) {
+func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken string, play *inkjoyPlayFile) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if oldSendID, ok := r.byDevice[deviceID]; ok && oldSendID != sendID {
@@ -140,16 +142,14 @@ func (r *InkJoySendRetry) track(sendID, deviceID, imageID, overlayToken, hubBase
 		}
 	}
 	entry := &inkjoyRetryEntry{
-		sendID:        sendID,
-		deviceID:      deviceID,
-		imageID:       imageID,
-		overlayToken:  overlayToken,
-		hubBaseURL:    hubBaseURL,
-		colorOverride: colorOverride,
-		calibration:   cal,
-		attempts:      attempts,
-		created:       created,
-		lastAttempt:   time.Now(),
+		sendID:       sendID,
+		deviceID:     deviceID,
+		imageID:      imageID,
+		overlayToken: overlayToken,
+		play:         play,
+		attempts:     attempts,
+		created:      created,
+		lastAttempt:  time.Now(),
 	}
 	r.pending[sendID] = entry
 	r.byDevice[deviceID] = sendID
@@ -346,11 +346,6 @@ func (r *InkJoySendRetry) doRetry(entry *inkjoyRetryEntry) {
 		return
 	}
 	if r.hub == nil {
-		return
-	}
-	if entry.calibration != nil {
-		// Only the bridge (which has a resender) tracks calibration sends.
-		r.Clear(entry.sendID)
 		return
 	}
 	dev, ok := r.hub.devices.Get(entry.deviceID)

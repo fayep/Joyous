@@ -17,7 +17,7 @@ func TestInkJoySendRetryOnLogin(t *testing.T) {
 	})
 
 	send := h.sendDelivery.Register("AABBCCDDEEFF", "img1")
-	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 
 	retry.OnDeviceLogin("AABBCCDDEEFF")
 	if resent < 1 {
@@ -74,7 +74,7 @@ func TestInkJoySendRetryAckTimeoutUnbindsMsgid(t *testing.T) {
 
 	send := h.sendDelivery.Register("AABBCCDDEEFF", "img1")
 	h.sendDelivery.BindInkJoy(send.ID, "msg-1")
-	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 
 	retry.onAckTimeout(send.ID)
 
@@ -98,7 +98,7 @@ func TestInkJoyDeviceAdapterLoginTriggersRetry(t *testing.T) {
 	adapter := &inkjoyDeviceAdapter{reg: h.devices, retry: retry}
 
 	send := h.sendDelivery.Register("AABBCCDDEEFF", "img1")
-	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge(send.ID, "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 
 	adapter.OnDeviceLogin("AABBCCDDEEFF")
 	if !resent {
@@ -128,7 +128,7 @@ func TestInkJoySendRetryBridgeBindNotifiesHub(t *testing.T) {
 		got = append(got, body)
 	})
 	h.sendDelivery.BindInkJoy("bridge-send", "msg-1")
-	retry.TrackFromBridge("bridge-send", "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge("bridge-send", "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 
 	retry.OnPlayAck("msg-1", inkjoyProgressFirst)
 	retry.OnPlayAck("msg-1", inkjoyAckComplete)
@@ -153,7 +153,7 @@ func TestInkJoySendRetryBridgeUnregisteredSendRetries(t *testing.T) {
 		return nil
 	})
 	h.sendDelivery.BindInkJoy("hub-send", "msg-1")
-	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 
 	retry.onAckTimeout("hub-send")
 	if resent != 1 {
@@ -174,10 +174,10 @@ func TestInkJoySendRetryBridgeGivesUp(t *testing.T) {
 	retry.SetResender(func(entry *inkjoyRetryEntry) error {
 		resent++
 		// As bridgeDeliverInkJoyImage does on every publish.
-		retry.TrackFromBridge(entry.sendID, entry.deviceID, entry.imageID, "", "http://hub", nil)
+		retry.TrackFromBridge(entry.sendID, entry.deviceID, entry.imageID, *entry.play)
 		return nil
 	})
-	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", "", "http://hub", nil)
+	retry.TrackFromBridge("hub-send", "AABBCCDDEEFF", "img1", inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"})
 	for range inkjoySendMaxAttempts + 3 {
 		retry.onAckTimeout("hub-send")
 	}
@@ -186,5 +186,24 @@ func TestInkJoySendRetryBridgeGivesUp(t *testing.T) {
 	}
 	if retry.Attempts("hub-send") != 0 {
 		t.Fatal("expected the send dropped after the attempt limit")
+	}
+}
+
+// A bridge retry plays the file the first play pointed at: the frame is sent
+// to the same cached render, not a new one (a re-render on retry crashed the
+// bridge on 15 Dec 2026).
+func TestInkJoyBridgeRetryReplaysSamePlayFile(t *testing.T) {
+	h := buildTestHub(t)
+	retry := NewInkJoySendRetry(h)
+	var got []inkjoyPlayFile
+	retry.SetResender(func(e *inkjoyRetryEntry) error {
+		got = append(got, *e.play)
+		return nil
+	})
+	play := inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png", Size: 450041, Hash: "abc"}
+	retry.TrackFromBridge("s1", "AABBCCDDEEFF", "img1", play)
+	retry.doRetry(retry.pending["s1"])
+	if len(got) != 1 || got[0] != play {
+		t.Fatalf("retried %+v, want %+v", got, play)
 	}
 }
