@@ -118,7 +118,9 @@ const stuckiPeachThresholdExtra = 0.28
 //	19: sharpening's knee 5 -> 10 L*
 //	24: warm interiors with people adapted to their own white (warm_white.go);
 //	    20-23 were gamut-map trials on m1ni, never merged
-const renderVersion = 24
+//	25: no crop saved: the whole photo with bars in the frame's colour
+//	    (crop_pad.go), not a centre crop or a stretch
+const renderVersion = 25
 
 // stuckiColorDetail is the production ColorDetail gain; stuckiColorDetailSigma
 // is the Gaussian sigma (px) of the local mean it measures detail against.
@@ -253,6 +255,12 @@ func NativeDecode(img image.Image) (hi, lo [][]byte) {
 // rotate90CCW rotates an image 90° counter-clockwise.
 // Input w×h → output h×w.
 func rotate90CCW(src image.Image) image.Image {
+	if p, ok := src.(*paddedImage); ok {
+		// (x, y) -> (y, w-1-x): the photo's rect turns with it.
+		w := p.Bounds().Dx()
+		c := p.content
+		return &paddedImage{RGBA: asRGBA(rotate90CCW(p.RGBA)), content: image.Rect(c.Min.Y, w-c.Max.X, c.Max.Y, w-c.Min.X)}
+	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	dst := image.NewRGBA(image.Rect(0, 0, h, w))
@@ -1266,6 +1274,12 @@ func stuckiEdgeAttenuationDiff(diff, preserve float64) float64 {
 // after shared LAB/portrait/pre-dither preprocessing.
 // Map indices to send values with RenderIndicesToRGB (Samsung P1) or indicesToHi (InkJoy).
 func StuckiTwoPalette(img image.Image, displayPalette [][3]float64, pipe ColorPipeline, flatRGB bool, opts stuckiOptions) [][]byte {
+	// A crop wider than the photo: only the photo is processed (crop_pad.go).
+	if p, ok := img.(*paddedImage); ok {
+		return ditherPadded(p, displayPalette, func(photo image.Image) [][]byte {
+			return StuckiTwoPalette(photo, displayPalette, pipe, flatRGB, opts)
+		})
+	}
 	// An image drawn only in the panel's own ink colours (an ink swatch chart)
 	// is already separated: every pixel is its ink, dot for dot. Dithering it
 	// would let colour detail and threshold modulation reshuffle the pattern.

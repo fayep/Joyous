@@ -111,7 +111,8 @@ func (s *ImageStore) encodeInkJoyCalibration(cal *protocol.CalibrationImage, por
 	if bin, ok, err := programmaticInkJoyCalibrationBin(cal.Name, portrait); ok {
 		return bin, err
 	}
-	img, _, err := prepareInkJoyFrameFromRaw(cal.PNG, CropRect{}, portrait, 0, nativeDims)
+	// The whole chart as drawn (sized for the panel), never fitted with bars.
+	img, _, err := prepareInkJoyFrameFromRaw(cal.PNG, CropRect{W: 1, H: 1}, portrait, 0, nativeDims)
 	if err != nil {
 		return nil, err
 	}

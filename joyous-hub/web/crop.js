@@ -22,18 +22,41 @@ const cropImgEl  = ()=>document.getElementById('crop-img');
 const cropBoxEl  = ()=>document.getElementById('crop-box');
 const cropStageEl= ()=>document.getElementById('crop-stage');
 
-// defaultCrop returns a centered crop rect in normalised source-image coordinates
-// that achieves targetAR visually, given the source image has aspect ratio imgAR.
-function defaultCrop(targetAR, imgAR){
+// defaultCrop is what a frame shows with no crop saved: the whole photo,
+// with bars in the frame's colour where it doesn't fill the frame (fitCrop).
+function defaultCrop(targetAR, imgAR){ return fitCrop(targetAR, imgAR); }
+
+// fitCrop is the smallest crop of targetAR containing the whole photo, centred:
+// the widest a crop may go. Past the photo's edges the frame shows its colour.
+function fitCrop(targetAR, imgAR){
   if(targetAR > imgAR){
-    // target is wider than source: use full width, letterbox height
-    const h = imgAR / targetAR;
-    return {x:0, y:(1-h)/2, w:1, h};
-  } else {
-    // target is taller (or equal): use full height, pillarbox width
     const w = targetAR / imgAR;
     return {x:(1-w)/2, y:0, w, h:1};
   }
+  const h = imgAR / targetAR;
+  return {x:0, y:(1-h)/2, w:1, h};
+}
+
+// The colour a frame shows beside the photo: black on the 28.5" (its A-paper
+// formats), white on the others.
+function frameFillFor(fmt){ return (fmt==='1:√2' || fmt==='√2:1') ? '#000' : '#fff'; }
+
+function cropBounds(){ return fitCrop(cropAR, cropImgAR); }
+
+// centreOverflow centres a crop on any axis where it is wider or taller than
+// the photo, so the frame's colour is even on both sides, and keeps it within
+// the photo on any axis where it is not (a bar on one side only is no use).
+function centreOverflow(r){
+  const c = {...r};
+  c.x = c.w > 1 ? (1-c.w)/2 : clamp(c.x, 0, 1-c.w);
+  c.y = c.h > 1 ? (1-c.h)/2 : clamp(c.y, 0, 1-c.h);
+  return c;
+}
+
+function fitWholePhoto(){
+  if(!imgDisp.w) return;
+  cropRect = cropBounds();
+  layoutImg(); renderBox(); renderOverlays();
 }
 
 function updateDeleteBtn(){
@@ -106,8 +129,8 @@ function openCrop(id){
   const img = cropImgEl();
   img.onload = ()=>{
     cropImgAR = img.naturalWidth / img.naturalHeight;
-    layoutImg();
     cropRect = allCrops[cropFmt] ? {...allCrops[cropFmt]} : defaultCrop(cropAR, cropImgAR);
+    layoutImg();
     renderBox();
     renderOverlays();
     updateDeleteBtn();
@@ -153,6 +176,7 @@ function onFormatChange(){
   cropFmt = document.getElementById('crop-format').value;
   cropAR  = FORMATS[cropFmt].ar;
   cropRect = allCrops[cropFmt] ? {...allCrops[cropFmt]} : defaultCrop(cropAR, cropImgAR);
+  layoutImg();
   renderBox();
   renderOverlays();
   updateDeleteBtn();
@@ -186,6 +210,7 @@ async function deleteCrop(){
   delete allCrops[cropFmt];
   if(imageCropsCache[cropId]) delete imageCropsCache[cropId][cropFmt];
   cropRect = defaultCrop(cropAR, cropImgAR);
+  layoutImg();
   renderBox();
   renderOverlays();
   updateDeleteBtn();
@@ -218,24 +243,37 @@ function refreshIJPreview(url){
 }
 
 // ── layout ───────────────────────────────────────────────────────────────────
+// layoutImg fits the photo and the crop box together in the stage: a crop
+// inside the photo leaves the photo filling the stage; stretching the crop
+// past the photo zooms out, so the photo shrinks inside it.
 function layoutImg(){
   const stage = cropStageEl(), img = cropImgEl();
   const sw = stage.clientWidth, sh = stage.clientHeight;
   const iw = img.naturalWidth,  ih = img.naturalHeight;
-  const scale = Math.min(sw/iw, sh/ih);
+  if(!iw || !ih) return;
+  const c = cropRect;
+  const bx0 = Math.min(0, c.x), by0 = Math.min(0, c.y);
+  const bx1 = Math.max(1, c.x+c.w), by1 = Math.max(1, c.y+c.h);
+  // A margin so the box's handles stay whole when it reaches the stage edge.
+  const pad = (bx0 < 0 || by0 < 0 || bx1 > 1 || by1 > 1) ? 14 : 0;
+  const scale = Math.min((sw-2*pad)/(iw*(bx1-bx0)), (sh-2*pad)/(ih*(by1-by0)));
   const dw = iw*scale, dh = ih*scale;
-  const ox = (sw-dw)/2, oy = (sh-dh)/2;
+  const ox = (sw-(bx1-bx0)*dw)/2 - bx0*dw, oy = (sh-(by1-by0)*dh)/2 - by0*dh;
   img.style.cssText = 'left:'+ox+'px;top:'+oy+'px;width:'+dw+'px;height:'+dh+'px';
   imgDisp = {x:ox,y:oy,w:dw,h:dh};
 }
 
 function renderBox(){
   if(!imgDisp.w) return;
+  cropRect = centreOverflow(cropRect);
   const {x,y,w,h} = cropRect;
   const bx = imgDisp.x + x*imgDisp.w;
   const by = imgDisp.y + y*imgDisp.h;
   const bw = w*imgDisp.w, bh = h*imgDisp.h;
   cropBoxEl().style.cssText = 'left:'+bx+'px;top:'+by+'px;width:'+bw+'px;height:'+bh+'px';
+  // Under the photo: the frame's colour where the crop extends past it.
+  document.getElementById('crop-fill').style.cssText =
+    'left:'+bx+'px;top:'+by+'px;width:'+bw+'px;height:'+bh+'px;background:'+frameFillFor(cropFmt);
   document.getElementById('crop-hint').textContent =
     Math.round(x*100)+'%, '+Math.round(y*100)+'%  —  '+Math.round(w*100)+'% × '+Math.round(h*100)+'%';
 }
@@ -266,13 +304,16 @@ function clamp(v,lo,hi){ return Math.max(lo,Math.min(hi,v)); }
 
 function applyDrag(e){
   if(!drag||!imgDisp.w) return;
-  const dx=(e.clientX-drag.sx)/imgDisp.w;
-  const dy=(e.clientY-drag.sy)/imgDisp.h;
+  // Deltas at the scale the drag started with: the view zooms out as the box
+  // grows past the photo, and the box should still follow the pointer.
+  const dx=(e.clientX-drag.sx)/drag.dw;
+  const dy=(e.clientY-drag.sy)/drag.dh;
   let {x,y,w,h}=drag.cr0;
+  const B=cropBounds(), bx1=B.x+B.w, by1=B.y+B.h;
 
   if(drag.type==='move'){
-    x=clamp(x+dx, 0, 1-w);
-    y=clamp(y+dy, 0, 1-h);
+    x=clamp(x+dx, B.x, bx1-w);
+    y=clamp(y+dy, B.y, by1-h);
     cropRect={x,y,w,h};
   } else {
     // corner resize — anchor is opposite corner
@@ -281,23 +322,26 @@ function applyDrag(e){
     const ay = c.includes('b') ? y     : y+h;  // anchor y
     let fx  = c.includes('r') ? x+w+dx : x+dx;
     let fy  = c.includes('b') ? y+h+dy : y+dy;
-    fx=clamp(fx,0,1); fy=clamp(fy,0,1);
+    fx=clamp(fx,B.x,bx1); fy=clamp(fy,B.y,by1);
 
     let nw=Math.abs(fx-ax), nh=Math.abs(fy-ay);
     // normAR: the w/h ratio in normalised coords that produces visual cropAR.
     // (nw * imgDisp.w) / (nh * imgDisp.h) = cropAR  =>  nw/nh = cropAR / cropImgAR
     const normAR = cropAR / cropImgAR;
     if(nw/normAR > nh){ nh=nw/normAR; } else { nw=nh*normAR; }
-    // clamp to image bounds from anchor, then re-enforce ratio
-    nw=Math.min(nw, c.includes('r') ? 1-ax : ax);
-    nh=Math.min(nh, c.includes('b') ? 1-ay : ay);
+    // clamp to the widest crop from the anchor, then re-enforce ratio
+    nw=Math.min(nw, c.includes('r') ? bx1-ax : ax-B.x);
+    nh=Math.min(nh, c.includes('b') ? by1-ay : ay-B.y);
     if(nw/normAR > nh){ nw=nh*normAR; } else { nh=nw/normAR; }
 
     const nx = c.includes('r') ? ax     : ax-nw;
     const ny = c.includes('b') ? ay     : ay-nh;
     cropRect={x:nx,y:ny,w:nw,h:nh};
   }
+  cropRect = centreOverflow(cropRect);
+  layoutImg();
   renderBox();
+  renderOverlays();
 }
 
 function cropHandleAt(x,y){
@@ -317,9 +361,9 @@ function beginCropDrag(clientX,clientY){
   if(!cropModal().classList.contains('open')||!imgDisp.w) return false;
   const corner=cropHandleAt(clientX,clientY);
   if(corner){
-    drag={type:'corner',corner,sx:clientX,sy:clientY,cr0:{...cropRect}};
+    drag={type:'corner',corner,sx:clientX,sy:clientY,cr0:{...cropRect},dw:imgDisp.w,dh:imgDisp.h};
   }else if(pointInCropBox(clientX,clientY)){
-    drag={type:'move',sx:clientX,sy:clientY,cr0:{...cropRect}};
+    drag={type:'move',sx:clientX,sy:clientY,cr0:{...cropRect},dw:imgDisp.w,dh:imgDisp.h};
   }else{
     return false;
   }

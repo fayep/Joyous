@@ -1314,6 +1314,26 @@ func prepareInkJoyFrameFromRaw(raw []byte, crop CropRect, portrait bool, rotateO
 		return nil, false, err
 	}
 	img = applyRotateOverride(img, rotateOverride)
+	if crop.W <= 0 || crop.H <= 0 {
+		// No crop saved: the whole photo (crop_pad.go); it used to be
+		// stretched to the frame's shape.
+		if portrait {
+			crop = fitCrop(img, frameH, frameW)
+		} else {
+			crop = fitCrop(img, frameW, frameH)
+		}
+	}
+	if cropOutsidePhoto(crop) {
+		// Sized upright, then turned onto the panel as below.
+		if !portrait {
+			return cropFit(img, crop, frameW, frameH, frameFillWhite), false, nil
+		}
+		img = cropFit(img, crop, frameH, frameW, frameFillWhite)
+		if !nativeDims {
+			img = rotate90CCW(img)
+		}
+		return img, false, nil
+	}
 	if crop.W > 0 && crop.H > 0 {
 		img = applyCrop(img, crop)
 	}

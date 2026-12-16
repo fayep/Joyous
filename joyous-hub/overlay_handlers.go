@@ -324,11 +324,9 @@ func prepareSamsungFrameRGBA(raw []byte, profile SamsungDisplayProfile, crop Cro
 	}
 	img = applyRotateOverride(img, rotateOverride)
 	if hasCrop && crop.W > 0 && crop.H > 0 {
-		img = applyCrop(img, crop)
-	} else {
-		img = centerCropToSize(img, tw, th)
+		return cropFit(img, crop, tw, th, frameFillWhite), nil
 	}
-	return resizeTo(img, tw, th), nil
+	return cropFit(img, fitCrop(img, tw, th), tw, th, frameFillWhite), nil
 }
 
 func encodeSamsungPNGFromRGBA(img image.Image, pipe ColorPipeline) ([]byte, error) {
