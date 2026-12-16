@@ -205,38 +205,12 @@ func main() {
 		if !ok {
 			return fmt.Errorf("device %q not found", entry.deviceID)
 		}
-		// Rebuild the full body via buildSendImageBody (the same
-		// constructor a fresh send uses) rather than hand-assembling a
-		// partial protocol.SendImageBody{} literal here -- a second,
-		// independent construction site is exactly how this drifted out
-		// of sync with the real one and silently dropped both Overlay and
-		// OverlayWire on every retry (found 2026-08-13, chasing why a
-		// device-embedded overlay wasn't showing up: it turned out an
-		// earlier attempt in this same test had gone through a retry,
-		// which used this literal and carried no overlay data at all).
-		// Recomputes overlay config/weather/color-override fresh at retry
-		// time instead of reusing what was captured at the original send
-		// -- more correct than a stale snapshot, and this is the only
-		// path that ever reaches here now, so there's nothing left to
-		// drift.
-		if entry.calibration != nil {
-			body := protocol.SendImageBody{
-				SendID:        entry.sendID,
-				HubBaseURL:    entry.hubBaseURL,
-				ColorOverride: entry.colorOverride,
-				Transition:    dev.Transition,
-				Calibration:   entry.calibration,
-			}
-			return bridgeDeliverInkJoyImage(bridgeCtx, srv, encodeHub, sendDelivery, inkjoyRetry, hubInkjoyCache, dev, body)
+		if entry.play == nil {
+			return fmt.Errorf("send %s has no play file to retry", entry.sendID)
 		}
-		body, err := buildSendImageBody(encodeHub, dev, entry.imageID, entry.overlayToken, entry.sendID, nil, nil)
-		if err != nil {
-			return err
-		}
-		// The colour override is the hub's (the bridge's registry has none);
-		// keep the one the hub sent with the original command.
-		body.ColorOverride = entry.colorOverride
-		return bridgeDeliverInkJoyImage(bridgeCtx, srv, encodeHub, sendDelivery, inkjoyRetry, hubInkjoyCache, dev, body)
+		// The file is already rendered and cached on the hub: point a new
+		// play message at it rather than rendering the send again.
+		return publishInkJoyPlay(bridgeCtx, srv, sendDelivery, inkjoyRetry, dev, entry.sendID, entry.imageID, *entry.play)
 	})
 
 	if err := srv.Start(ctx); err != nil {
@@ -462,17 +436,6 @@ func bridgeDeliverInkJoyImage(
 	}
 	imgURL := inkjoyPlayURLExt(body.HubBaseURL, dev.IP, dev.MAC, cacheName, hubHost, ext)
 	log.Printf("[%s] cache write %s (%dB) play url %s hub_host=%s", dev.MAC, cachePath, len(cacheBytes), imgURL, hubHost)
-	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	err = ProbeHubURL(probeCtx, imgURL, int64(len(cacheBytes)))
-	cancel()
-	if err != nil {
-		return fmt.Errorf("hub cache probe %s: %w", imgURL, err)
-	}
-	log.Printf("[%s] hub cache probe ok image=%s", dev.MAC, body.ImageID)
-	reuseMsgid := ""
-	if body.SendID != "" && sendDelivery != nil {
-		reuseMsgid = sendDelivery.InkJoyMsgid(body.SendID)
-	}
 	// The hub attaches OverlayWire unconditionally (see buildSendImageBody's
 	// own comment) -- deciding whether this specific device can actually
 	// act on it belongs here, not there: this file is the one tagged
@@ -487,20 +450,35 @@ func bridgeDeliverInkJoyImage(
 	if overlayWire != nil && useNativeDims {
 		overlayWire = nativizeOverlayWire(overlayWire, dev.Portrait)
 	}
-	payload, msgid := buildPlayPayload(dev.MAC, imgURL, reuseMsgid, hash, overlayWire)
-	if body.SendID != "" && sendDelivery != nil {
-		sendDelivery.BindInkJoy(body.SendID, msgid)
-		if inkjoyRetry != nil && body.Calibration != nil {
-			inkjoyRetry.TrackCalibrationFromBridge(body.SendID, dev.ID, body.HubBaseURL, body.ColorOverride, body.Calibration)
-		} else if inkjoyRetry != nil {
-			inkjoyRetry.TrackFromBridge(body.SendID, dev.ID, body.ImageID, body.OverlayToken, body.HubBaseURL, body.ColorOverride)
+	return publishInkJoyPlay(ctx, srv, sendDelivery, inkjoyRetry, dev, body.SendID, body.ImageID, inkjoyPlayFile{
+		URL: imgURL, Size: int64(len(cacheBytes)), Hash: hash, Overlay: overlayWire,
+	})
+}
+
+// publishInkJoyPlay checks the hub serves play's file, then sends the frame a
+// play message pointing at it and tracks the send for retries. A retry calls
+// it again with the same file.
+func publishInkJoyPlay(ctx context.Context, srv *inkjoybridge.Server, sendDelivery *SendDeliveryTracker, inkjoyRetry *InkJoySendRetry, dev *Device, sendID, imageID string, play inkjoyPlayFile) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	err := ProbeHubURL(probeCtx, play.URL, play.Size)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("hub cache probe %s: %w", play.URL, err)
+	}
+	log.Printf("[%s] hub cache probe ok image=%s", dev.MAC, imageID)
+	reuseMsgid := ""
+	if sendID != "" && sendDelivery != nil {
+		reuseMsgid = sendDelivery.InkJoyMsgid(sendID)
+	}
+	payload, msgid := buildPlayPayload(dev.MAC, play.URL, reuseMsgid, play.Hash, play.Overlay)
+	if sendID != "" && sendDelivery != nil {
+		sendDelivery.BindInkJoy(sendID, msgid)
+		if inkjoyRetry != nil {
+			inkjoyRetry.TrackFromBridge(sendID, dev.ID, imageID, play)
 		}
 	}
 	registerInjectedPlay(msgid)
-	if err := srv.PublishToFrame(dev.MAC, payload); err != nil {
-		return err
-	}
-	return nil
+	return srv.PublishToFrame(dev.MAC, payload)
 }
 
 // nativizeOverlayWire converts an OverlaySendBody already built in the
