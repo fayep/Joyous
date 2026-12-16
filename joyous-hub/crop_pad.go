@@ -51,13 +51,18 @@ func fitCrop(img image.Image, w, h int) CropRect {
 }
 
 // centreOverflow centres crop on any axis where it is wider or taller than
-// the photo, so the frame's colour is even on both sides.
+// the photo, so the frame's colour is even on both sides, and keeps it within
+// the photo on any axis where it is not (a bar on one side only is no use).
 func centreOverflow(crop CropRect) CropRect {
 	if crop.W > 1 {
 		crop.X = (1 - crop.W) / 2
+	} else {
+		crop.X = max(0, min(1-crop.W, crop.X))
 	}
 	if crop.H > 1 {
 		crop.Y = (1 - crop.H) / 2
+	} else {
+		crop.Y = max(0, min(1-crop.H, crop.Y))
 	}
 	return crop
 }

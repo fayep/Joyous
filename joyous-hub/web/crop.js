@@ -44,11 +44,12 @@ function frameFillFor(fmt){ return (fmt==='1:√2' || fmt==='√2:1') ? '#000' :
 function cropBounds(){ return fitCrop(cropAR, cropImgAR); }
 
 // centreOverflow centres a crop on any axis where it is wider or taller than
-// the photo, so the frame's colour is even on both sides.
+// the photo, so the frame's colour is even on both sides, and keeps it within
+// the photo on any axis where it is not (a bar on one side only is no use).
 function centreOverflow(r){
   const c = {...r};
-  if(c.w > 1) c.x = (1-c.w)/2;
-  if(c.h > 1) c.y = (1-c.h)/2;
+  c.x = c.w > 1 ? (1-c.w)/2 : clamp(c.x, 0, 1-c.w);
+  c.y = c.h > 1 ? (1-c.h)/2 : clamp(c.y, 0, 1-c.h);
   return c;
 }
 

@@ -133,7 +133,8 @@ func TestFitCropShowsTheWholePhoto(t *testing.T) {
 	}
 }
 
-// A saved crop wider or taller than the photo is centred on that axis.
+// A saved crop wider or taller than the photo is centred on that axis, and
+// one no larger than the photo on an axis stays within it.
 func TestCentreOverflow(t *testing.T) {
 	got := centreOverflow(CropRect{X: -0.9, Y: 0.1, W: 2, H: 0.5})
 	if got.X != -0.5 || got.Y != 0.1 {
@@ -142,5 +143,10 @@ func TestCentreOverflow(t *testing.T) {
 	got = centreOverflow(CropRect{X: 0.2, Y: 0, W: 0.5, H: 1.5})
 	if got.X != 0.2 || got.Y != -0.25 {
 		t.Fatalf("tall crop %+v: want x unchanged, y -0.25", got)
+	}
+	// No larger than the photo on an axis: kept within it there.
+	got = centreOverflow(CropRect{X: -0.6, Y: 0.9, W: 0.8, H: 0.3})
+	if got.X != 0 || math.Abs(got.Y-0.7) > 1e-12 {
+		t.Fatalf("crop hanging off the photo %+v: want x 0, y 0.7", got)
 	}
 }
