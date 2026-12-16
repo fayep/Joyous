@@ -132,3 +132,15 @@ func TestFitCropShowsTheWholePhoto(t *testing.T) {
 		t.Fatalf("a photo already the frame's shape got bars: %+v", c)
 	}
 }
+
+// A saved crop wider or taller than the photo is centred on that axis.
+func TestCentreOverflow(t *testing.T) {
+	got := centreOverflow(CropRect{X: -0.9, Y: 0.1, W: 2, H: 0.5})
+	if got.X != -0.5 || got.Y != 0.1 {
+		t.Fatalf("wide crop %+v: want x -0.5, y unchanged", got)
+	}
+	got = centreOverflow(CropRect{X: 0.2, Y: 0, W: 0.5, H: 1.5})
+	if got.X != 0.2 || got.Y != -0.25 {
+		t.Fatalf("tall crop %+v: want x unchanged, y -0.25", got)
+	}
+}

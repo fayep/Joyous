@@ -50,6 +50,18 @@ func fitCrop(img image.Image, w, h int) CropRect {
 	return CropRect{X: 0, Y: (1 - ch) / 2, W: 1, H: ch}
 }
 
+// centreOverflow centres crop on any axis where it is wider or taller than
+// the photo, so the frame's colour is even on both sides.
+func centreOverflow(crop CropRect) CropRect {
+	if crop.W > 1 {
+		crop.X = (1 - crop.W) / 2
+	}
+	if crop.H > 1 {
+		crop.Y = (1 - crop.H) / 2
+	}
+	return crop
+}
+
 // cropOutsidePhoto reports whether crop extends past the photo's edges.
 func cropOutsidePhoto(crop CropRect) bool {
 	const eps = 1e-6

@@ -290,6 +290,7 @@
       </select>
     </label>
     <span id="crop-chroma-hint" style="font-size:.75rem;color:#888;max-width:14rem;line-height:1.3"></span>
+    <button class="btn btn-sm" onclick="fitWholePhoto()" title="Show the whole photo, with the frame's colour beside it">Fit whole photo</button>
     <button class="btn btn-primary btn-sm" onclick="saveCrop()">Save crop</button>
     <button class="btn btn-sm" id="crop-download-btn" onclick="downloadCropImage()">Save file</button>
     <button id="crop-delete-btn" class="btn btn-sm" style="background:#c0392b;color:#fff;display:none" onclick="deleteCrop()">Delete</button>
@@ -297,6 +298,7 @@
     <span id="crop-hint"></span>
   </div>
   <div id="crop-stage">
+    <div id="crop-fill"></div>
     <img id="crop-img" draggable="false">
     <div id="crop-box">
       <div class="ch" data-h="tl"></div>
