@@ -45,16 +45,19 @@ type sendDelivery struct {
 	LastError      string // most recent retry/failure detail (SendCompletePayload.Detail)
 	SessionID      string // owning browser session (event_bus.go); BroadcastSessionID if none
 	done           chan struct{}
-	inkjoyMsgID    string
 	samsungFrameID string
 	samsungETag    string
 }
 
 // SendDeliveryTracker tracks hub→frame sends until the frame pulls content.
 type SendDeliveryTracker struct {
-	mu             sync.Mutex
-	byID           map[string]*sendDelivery
+	mu   sync.Mutex
+	byID map[string]*sendDelivery
+	// inkjoyByMsgID maps every play msgid sent for a send, the first play's
+	// and each retry's, to the send: a play_ack for any of them completes
+	// it. inkjoyCurrent is the msgid the next publish reuses, if any.
 	inkjoyByMsgID  map[string]string
+	inkjoyCurrent  map[string]string
 	samsungByFrame map[string]string
 }
 
@@ -62,6 +65,7 @@ func NewSendDeliveryTracker() *SendDeliveryTracker {
 	return &SendDeliveryTracker{
 		byID:           make(map[string]*sendDelivery),
 		inkjoyByMsgID:  make(map[string]string),
+		inkjoyCurrent:  make(map[string]string),
 		samsungByFrame: make(map[string]string),
 	}
 }
@@ -117,61 +121,45 @@ func (t *SendDeliveryTracker) BindSamsung(sendID, frameID, etag string) {
 	t.samsungByFrame[frameID] = sendID
 }
 
+// BindInkJoy records a play msgid published for sendID. Earlier msgids for
+// the send stay bound, so an ack of an earlier play still completes it. The
+// bridge binds msgids for sends the hub registered and it never saw
+// (TestBindInkJoyWithoutRegister); CompleteInkJoy's byID lookup gates whether
+// a completion has anywhere to land.
 func (t *SendDeliveryTracker) BindInkJoy(sendID, msgid string) {
 	if sendID == "" || msgid == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if d, ok := t.byID[sendID]; ok {
-		if d.inkjoyMsgID != "" && d.inkjoyMsgID != msgid {
-			delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-		}
-		d.inkjoyMsgID = msgid
-	} else if old := t.msgidForSendLocked(sendID); old != "" && old != msgid {
-		delete(t.inkjoyByMsgID, old)
-	}
-	// Bridge can bind a msgid for a sendID the hub hasn't (or no longer)
-	// Register()'d — see TestBindInkJoyWithoutRegister. Track it anyway so
-	// SendIDForInkJoyMsgid still resolves; CompleteInkJoy's own byID lookup
-	// is what actually gates whether a completion has anywhere to land.
 	t.inkjoyByMsgID[msgid] = sendID
+	t.inkjoyCurrent[sendID] = msgid
 }
 
-// UnbindInkJoy clears the play msgid for a send so the next publish mints a
-// fresh id (e.g. after play_ack interrupted — same msgid would be skipped).
+// UnbindInkJoy makes the next publish for a send mint a fresh msgid (e.g.
+// after play_ack interrupted: a same-id replay would be skipped). The send's
+// earlier msgids stay bound.
 func (t *SendDeliveryTracker) UnbindInkJoy(sendID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if d, ok := t.byID[sendID]; ok {
-		if d.inkjoyMsgID != "" {
-			delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-			d.inkjoyMsgID = ""
-		}
-		return
-	}
-	if msgid := t.msgidForSendLocked(sendID); msgid != "" {
-		delete(t.inkjoyByMsgID, msgid)
-	}
+	delete(t.inkjoyCurrent, sendID)
 }
 
-// InkJoyMsgid returns the play msgid currently bound to sendID, if any.
+// InkJoyMsgid returns the play msgid the next publish for sendID reuses, if any.
 func (t *SendDeliveryTracker) InkJoyMsgid(sendID string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if d, ok := t.byID[sendID]; ok {
-		return d.inkjoyMsgID
-	}
-	return t.msgidForSendLocked(sendID)
+	return t.inkjoyCurrent[sendID]
 }
 
-func (t *SendDeliveryTracker) msgidForSendLocked(sendID string) string {
+// dropInkJoyLocked forgets every play msgid of a finished send.
+func (t *SendDeliveryTracker) dropInkJoyLocked(sendID string) {
 	for msgid, sid := range t.inkjoyByMsgID {
 		if sid == sendID {
-			return msgid
+			delete(t.inkjoyByMsgID, msgid)
 		}
 	}
-	return ""
+	delete(t.inkjoyCurrent, sendID)
 }
 
 // SendIDForInkJoyMsgid returns the hub send id bound to a play msgid.
@@ -238,9 +226,7 @@ func (t *SendDeliveryTracker) FailOthersForDevice(deviceID, keepSendID, detail s
 		if detail != "" {
 			d.LastError = detail
 		}
-		if d.inkjoyMsgID != "" {
-			delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-		}
+		t.dropInkJoyLocked(d.ID)
 		if d.samsungFrameID != "" {
 			delete(t.samsungByFrame, d.samsungFrameID)
 		}
@@ -262,6 +248,7 @@ func (t *SendDeliveryTracker) CompleteSendDetailed(sendID string, ok bool, detai
 	t.mu.Lock()
 	d, found := t.byID[sendID]
 	if !found {
+		t.dropInkJoyLocked(sendID) // a bridge-side send the hub registered
 		t.mu.Unlock()
 		return
 	}
@@ -271,9 +258,7 @@ func (t *SendDeliveryTracker) CompleteSendDetailed(sendID string, ok bool, detai
 	} else if detail != "" {
 		d.LastError = detail
 	}
-	if d.inkjoyMsgID != "" {
-		delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-	}
+	t.dropInkJoyLocked(d.ID)
 	if d.samsungFrameID != "" {
 		delete(t.samsungByFrame, d.samsungFrameID)
 	}
@@ -308,7 +293,7 @@ func (t *SendDeliveryTracker) CompleteInkJoy(msgid string, ok bool) {
 	}
 	d, ok2 := t.byID[sendID]
 	if !ok2 {
-		delete(t.inkjoyByMsgID, msgid)
+		t.dropInkJoyLocked(sendID)
 		t.mu.Unlock()
 		return
 	}
@@ -317,7 +302,7 @@ func (t *SendDeliveryTracker) CompleteInkJoy(msgid string, ok bool) {
 		status = sendStatusDelivered
 	}
 	if t.finish(d, status) {
-		delete(t.inkjoyByMsgID, msgid)
+		t.dropInkJoyLocked(sendID)
 	}
 	t.mu.Unlock()
 }
@@ -369,9 +354,7 @@ func (t *SendDeliveryTracker) CompleteSamsung(frameID, etag string) {
 	}
 	if t.finish(d, sendStatusDelivered) {
 		delete(t.samsungByFrame, frameID)
-		if d.inkjoyMsgID != "" {
-			delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-		}
+		t.dropInkJoyLocked(d.ID)
 	}
 	t.mu.Unlock()
 }
@@ -420,9 +403,7 @@ func (t *SendDeliveryTracker) remove(sendID string) {
 	if !ok {
 		return
 	}
-	if d.inkjoyMsgID != "" {
-		delete(t.inkjoyByMsgID, d.inkjoyMsgID)
-	}
+	t.dropInkJoyLocked(d.ID)
 	if d.samsungFrameID != "" {
 		delete(t.samsungByFrame, d.samsungFrameID)
 	}

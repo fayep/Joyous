@@ -207,3 +207,36 @@ func TestInkJoyBridgeRetryReplaysSamePlayFile(t *testing.T) {
 		t.Fatalf("retried %+v, want %+v", got, play)
 	}
 }
+
+// When the bridge has retried a play, an ack of either play completes the
+// send: retries stop and the other play's ack is not reported again.
+func TestInkJoyBridgeAckOfEitherPlayCompletesSend(t *testing.T) {
+	for _, acked := range []string{"msg-1", "msg-2"} {
+		delivery := NewSendDeliveryTracker()
+		retry := NewInkJoySendRetry(&Hub{sendDelivery: delivery})
+		retry.SetResender(func(*inkjoyRetryEntry) error { return nil })
+		var delivered int
+		retry.SetSendCompleteNotifier(func(b protocol.SendCompletePayload) {
+			if b.Phase == "delivered" {
+				delivered++
+			}
+		})
+		play := inkjoyPlayFile{URL: "http://hub/inkjoy/AABBCCDDEEFF/img1.png"}
+		delivery.BindInkJoy("s1", "msg-1")
+		retry.TrackFromBridge("s1", "AABBCCDDEEFF", "img1", play)
+		// The retry: a fresh msgid for the same file.
+		delivery.UnbindInkJoy("s1")
+		delivery.BindInkJoy("s1", "msg-2")
+		retry.TrackFromBridge("s1", "AABBCCDDEEFF", "img1", play)
+
+		retry.OnPlayAck(acked, inkjoyAckComplete)
+		if n := retry.Attempts("s1"); n != 0 {
+			t.Fatalf("ack of %s: retries still pending (attempts=%d)", acked, n)
+		}
+		retry.OnPlayAck("msg-1", inkjoyAckComplete)
+		retry.OnPlayAck("msg-2", inkjoyAckComplete)
+		if delivered != 1 {
+			t.Fatalf("ack of %s: delivered reported %d times", acked, delivered)
+		}
+	}
+}
